@@ -1,0 +1,30 @@
+{
+  "project": "tesla-can-rp2350",
+  "dependencies": [
+    {
+      "name": "p4can",
+      "url": "https://github.com/06066060606060/P4can-universal-unlock",
+      "commit": "81a42103e8dd2ee600f27ff3ecd1ac542802a029",
+      "files": {
+        "das_status_pure.h": "45a8a7fcf62ca3a3a6a6df400f95c804de58f86a5293786a456aeb24654233b9",
+        "tesla_can_fields_pure.h": "aac28abf66d269b3235f2b247c60439be16af0f90af95eb7adfe1cbac67255ef",
+        "runtime_gate_pure.h": "3a6b4fe41e8316d16d7d4ec0b479c4aaefa48a57f0577d69bd0b384207ab362a",
+        "auto_blinker_pure.h": "3ab9e31d08d10774ba297b6ca375b574732f2a5b84ad1a1368e930067c04a611",
+        "README.md": "9ebe08cc90cc2895be240dc142244500e660a4e8debff1f99ff9b8db545c44a6"
+      }
+    },
+    {
+      "name": "can2040",
+      "url": "https://github.com/KevinOConnor/can2040",
+      "commit": "2988d4f11d8bff93f5a3d317fcd5e384a6aa3481",
+      "files": {
+        "src/can2040.c": "c5e186affea4ac0595d9c31d0ab18ef474d0c30be39d31b5583879443e46a106",
+        "src/can2040.h": "1a6dadce0b7b2715e17ef699ce1aaafdf9bef7b1692065b6b08b819da01bac0f",
+        "COPYING": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+        "README.md": "a98f9e3b286a2cc8e03407d9926a985fe92ac074a0cea9e385be155622d9ae43",
+        "docs/API.md": "b84f4e7a9c3e43cde8cd161821ad2aa167573c515ce3b8574d754160ae99179c",
+        "docs/Features.md": "750a21e1db5a57e803808e575899a8bef15900f4ef48c6da32849be6488439fd"
+      }
+    }
+  ]
+}

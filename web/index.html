@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light"><title>Tesla CAN · RP2350</title>
+<style>
+:root{font-family:system-ui,-apple-system,"PingFang SC",sans-serif;color:#23312c;background:#f2f4f0;font-size:15px}*{box-sizing:border-box}body{margin:0}main{max-width:1000px;margin:auto;padding:28px 20px 60px}header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:26px}h1{font-size:24px;margin:4px 0}h2{font-size:17px;margin:0 0 16px}p{line-height:1.65;color:#52645b}.eyebrow{letter-spacing:.12em;font-size:11px;color:#697a70}.badge{display:inline-block;font-size:12px;border-radius:20px;background:#e5ece6;padding:7px 11px}.online{background:#dbefdf;color:#246139}.offline{background:#fae5df;color:#8f362b}.notice{border-left:3px solid #b18035;padding:10px 15px;background:#fff8e9;margin-bottom:20px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.card,section{background:#fff;border:1px solid #dde4dc;border-radius:14px;padding:20px}.card h2{display:flex;justify-content:space-between;align-items:center}.metrics{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:18px}.metrics strong{font-size:24px;display:block;font-weight:600}.label,small{font-size:12px;color:#62736a}.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}label{display:block;font-size:12px;color:#62736a;margin:12px 0 6px}select,button{font:inherit;padding:10px 12px;border:1px solid #cbd7cc;border-radius:8px;background:#fff;color:#23312c}select{width:100%}button{cursor:pointer}button.primary{background:#305e46;color:#fff;border-color:#305e46}button:disabled,select:disabled{opacity:.45;cursor:not-allowed}section{margin-top:16px}.details{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.details strong{display:block;font-size:19px;margin-top:5px}#message{min-height:25px;line-height:1.6;margin:12px 0;color:#365b45}table{width:100%;border-collapse:collapse;font-size:12px;text-align:left}th,td{padding:9px 6px;border-bottom:1px solid #e8ece7;white-space:nowrap}code{font-family:ui-monospace,monospace}.scroll{overflow:auto}footer{font-size:12px;color:#78857b;margin-top:22px}#simulation{display:none}.mt{margin-top:14px}@media(max-width:700px){.grid{grid-template-columns:1fr}.details{grid-template-columns:1fr 1fr}main{padding:20px 14px}header{align-items:flex-start}h1{font-size:21px}}
+</style>
+<main>
+<header><div><div class="eyebrow">TESLA CAN / HARDWARE PORT</div><h1>RP2350 三路 CAN</h1><small>ESP32-C3 无线管理 · 开发版 0.1</small></div><span id="connection" class="badge offline" role="status">等待主控</span></header>
+<div id="simulation" class="notice">模拟预览：数据来自本机模拟器，没有连接车辆或开发板。</div>
+<p>上电默认静默监听。当前版本提供总线诊断、原车状态观察和固定测试帧；EAP 控制功能尚未接入。</p>
+<div id="buses" class="grid"></div>
+<div id="message" role="status" aria-live="polite"></div>
+<section><h2>连接与状态</h2><div class="details"><div><small>实体台架跳线 GP22 → GND</small><strong id="jumper">—</strong></div><div><small>主控运行时间</small><strong id="uptime">—</strong></div><div><small>串口错误 / 遥测队列丢弃</small><strong id="errors">—</strong></div></div><p id="link-detail">正在连接 RP2350。断线时显示的计数只作为历史数据，所有操作将禁用。</p></section>
+<section><h2>原车信号观察</h2><label for="profile">解码配置（按实际总线和抓包结果选择）</label><select id="profile" data-control><option value="0">未指定 · 不解码车辆状态</option><option value="1">Standard：CAN1 / 0x399，速度 CAN2 / 0x257</option><option value="2">Legacy：CAN0 / 0x39B，速度 CAN2 / 0x257</option><option value="3">YL：CAN2 / 0x399，速度 CAN2 / 0x257</option></select><div class="details mt"><div><small>AP 原始状态</small><strong id="ap">—</strong></div><div><small>车速 km/h</small><strong id="speed">—</strong></div><div><small>NOA 会话影子状态</small><strong id="noa">—</strong></div></div><p>配置仅用于观察，不代表已验证该车型；READY 不会触发打灯或变道。</p></section>
+<section><div class="row"><h2 style="margin:0;flex:1">接收帧采样</h2><button id="capture" data-control>开启采样</button><button id="download">下载 CSV</button></div><p>最多约 50 帧/秒采样，页面保留最近 32 帧；不是全量 CAN 记录。</p><div class="scroll"><table><thead><tr><th>主控时间 ms</th><th>总线</th><th>ID</th><th>类型</th><th>DLC</th><th>数据</th></tr></thead><tbody id="frames"><tr><td colspan="6">尚无采样数据</td></tr></tbody></table></div></section>
+<footer>状态和操作均以 RP2350 回执为准。台架模式会应答 CAN 帧，固定测试帧仅用于独立台架。参数重启后恢复默认。</footer>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const modeNames = ['关闭','静默监听','台架收发'];
+let current = null, sampled = [], busy = false, fresh = false;
+for(let b=0;b<3;b++){
+ const card=document.createElement('article');card.className='card';
+ card.innerHTML=`<h2>CAN ${b}<span id="bus-state-${b}" class="badge">等待数据</span></h2><div class="metrics"><div><span class="label">接收 RX</span><strong id="rx-${b}">0</strong></div><div><span class="label">发送 TX</span><strong id="tx-${b}">0</strong></div></div><small id="health-${b}">错误 — / 丢弃 —</small><label for="mode-${b}">运行模式</label><select id="mode-${b}" data-control><option value="0">关闭</option><option value="1">静默监听 · 不应答</option><option value="2">台架收发 · 需要实体跳线</option></select><label for="rate-${b}">总线速率</label><select id="rate-${b}" data-control><option value="125000">125 kbit/s</option><option value="250000">250 kbit/s</option><option value="500000" selected>500 kbit/s</option><option value="1000000">1 Mbit/s</option></select><button class="mt" id="test-${b}" data-control>发送固定测试帧</button>`;
+ $('buses').append(card);
+ $(`mode-${b}`).addEventListener('change',e=>command(2,b,Number(e.target.value)));
+ $(`rate-${b}`).addEventListener('change',e=>command(3,b,Number(e.target.value)));
+ $(`test-${b}`).addEventListener('click',()=>command(5,b,0));
+}
+function controls(){
+ document.querySelectorAll('[data-control]').forEach(e=>e.disabled=busy||!fresh);
+ for(let b=0;b<3;b++){
+  $(`mode-${b}`).options[2].disabled=!fresh||!current?.bench_jumper;
+  $(`test-${b}`).disabled=busy||!fresh||!current?.bench_jumper||current.buses[b].mode!==2;
+ }
+ $('download').disabled=!sampled.length;
+}
+function render(s){
+ current=s;fresh=s.linked;
+ $('simulation').style.display=s.simulation?'block':'none';
+ $('connection').textContent=fresh?'主控在线':'主控离线';$('connection').className='badge '+(fresh?'online':'offline');
+ $('jumper').textContent=fresh?(s.bench_jumper?'已连接':'未连接'):'—';
+ $('uptime').textContent=fresh?Math.floor(s.uptime_ms/1000)+' s':'—';
+ $('errors').textContent=`${s.link_errors+s.c3_link_errors} / ${s.stream_dropped}`;
+ $('link-detail').textContent=fresh?`热点 ${s.ssid} · 状态更新 ${s.status_age_ms} ms 前`:'主控已断线。计数为历史数据，等待恢复连接。';
+ for(const v of s.buses){
+  $(`rx-${v.index}`).textContent=v.rx;$(`tx-${v.index}`).textContent=v.tx;
+  $(`health-${v.index}`).textContent=`错误 ${v.errors} / 丢弃 ${v.dropped} / epoch ${v.epoch}`;
+  const active=fresh&&v.mode!==0&&v.last_rx_age_ms!==null&&v.last_rx_age_ms<1500;
+  $(`bus-state-${v.index}`).textContent=active?'有数据':(v.mode===0?'已关闭':'等待数据');
+  if(!busy&&document.activeElement!==$(`mode-${v.index}`))$(`mode-${v.index}`).value=v.mode;
+  if(!busy&&document.activeElement!==$(`rate-${v.index}`))$(`rate-${v.index}`).value=v.bitrate;
+ }
+ if(!busy&&document.activeElement!==$('profile'))$('profile').value=s.profile;
+ $('ap').textContent=fresh&&s.ap_valid?`${s.ap_state} / hands ${s.hands_on}`:'未知 / 过期';
+ $('speed').textContent=fresh&&s.speed_valid?Number(s.speed_kph).toFixed(1):'未知 / 过期';
+ $('noa').textContent=fresh?(['INACTIVE','STABILIZING','READY','EXIT_WAIT'][s.noa_phase]||'未知'):'—';
+ $('capture').textContent=s.capture?'停止采样':'开启采样';controls();
+}
+const reasons=['已确认','参数无效','需要连接实体台架跳线','主控忙，请重试','需要先启用台架模式','测试帧限流，请稍后再试','CAN发送队列已满'];
+async function command(op,bus,argument){
+ if(busy||!fresh)return;busy=true;controls();$('message').textContent='等待主控确认…';
+ try{
+  const response=await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({op,bus,argument}),signal:AbortSignal.timeout(2000)});
+  const result=await response.json();
+  if(!response.ok||!result.ok)throw new Error(reasons[result.code]||result.error||'操作失败');
+  $('message').textContent=op===5?'测试帧已排队；实际发送以 TX 计数为准。':'主控已确认。';
+ }catch(error){$('message').textContent=error.message;}
+ finally{busy=false;await poll();controls();}
+}
+function renderFrames(items){
+ sampled=items;const body=$('frames');body.replaceChildren();
+ for(const f of items.slice().reverse()){
+  const row=document.createElement('tr');
+  const data=[f.timestamp_ms,f.bus,'0x'+f.id.toString(16).toUpperCase(),`${f.flags&1?'扩展':'标准'}${f.flags&2?' RTR':''}`,f.dlc,f.data.match(/.{1,2}/g)?.join(' ')||''];
+  for(const v of data){const cell=document.createElement('td');cell.textContent=v;row.append(cell);}body.append(row);
+ }
+ if(!items.length){const row=document.createElement('tr');const cell=document.createElement('td');cell.colSpan=6;cell.textContent='尚无采样数据';row.append(cell);body.append(row);}controls();
+}
+let polling=false;
+async function poll(){
+ if(polling)return;polling=true;
+ try{
+  const response=await fetch('/api/status',{cache:'no-store',signal:AbortSignal.timeout(1500)});
+  if(!response.ok)throw new Error('status');render(await response.json());
+  if(current.capture){const r=await fetch('/api/frames',{cache:'no-store',signal:AbortSignal.timeout(1500)});if(r.ok)renderFrames(await r.json());}
+ }catch(error){fresh=false;$('connection').textContent='连接中断';$('connection').className='badge offline';controls();}
+ finally{polling=false;}
+}
+$('profile').addEventListener('change',e=>command(6,0,Number(e.target.value)));
+$('capture').addEventListener('click',()=>command(4,0,current?.capture?0:1));
+$('download').addEventListener('click',()=>{
+ const text='timestamp_ms,bus,id,flags,dlc,data\n'+sampled.map(f=>[f.timestamp_ms,f.bus,'0x'+f.id.toString(16),f.flags,f.dlc,f.data].join(',')).join('\n');
+ const url=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='can-sample.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+controls();poll();setInterval(()=>{if(!busy)poll();},1000);
+</script>
+</html>
