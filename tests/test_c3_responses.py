@@ -176,14 +176,14 @@ int main(){
     puts(researchJson().c_str());
   }
   server.compact=true;
-  puts(statusJson().c_str());
+  puts(statusJson("ready").c_str());
   server.landscape=true;
   puts(statusJson().c_str());
   statusSeen=false;
   puts(statusJson().c_str());
 }
 '''
-        fragments = [source[source.index('static String statusJson()'):source.index('static String framesJson()')],
+        fragments = [source[source.index('static String statusJson('):source.index('static String framesJson()')],
                      source[source.index('static String researchJson()'):source.index('static void researchHttp(')]]
         with tempfile.TemporaryDirectory() as directory:
             cpp = Path(directory) / 'test.cpp'
@@ -206,6 +206,8 @@ int main(){
                                                label=5, truncated=True, complete=True)])
         full, compact, landscape, offline = rows[6], rows[9], rows[10], rows[11]
         self.assertTrue(compact['compact'])
+        self.assertEqual(compact['setup_step'], 'ready')
+        self.assertNotIn('setup_step',landscape)
         for key in ('gear', 'gear_valid', 'speed_kph', 'speed_valid', 'ap_state', 'ap_valid',
                     'boot_id', 'linked', 'status_age_ms', 'profile'):
             self.assertEqual(compact[key], full[key])

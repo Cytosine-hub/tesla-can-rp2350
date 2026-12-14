@@ -20,6 +20,98 @@ def run_cpp(code, headers=None):
 
 
 class C3Connections(unittest.TestCase):
+    def test_navigation_over_wifi_obeys_origin_interface_and_park_checks(self):
+        source=(SRC/'main.cpp').read_text()
+        checks=source[source.index('static bool navParked()'):source.index('static void navHttp()')]
+        run_cpp(r'''
+#include <cassert>
+#include <cstdint>
+#include <string>
+using String=std::string;
+constexpr int WL_CONNECTED=1,HTTP_POST=2;
+bool stationEnabled=true,origin=true,online=true,mdnsReady=true;
+const char* kLocalDomain="zzb.local";
+bool localOrigin(){return origin;}
+bool linked(){return online;}
+struct {int gear=1;bool speedValid=true;int speedKphX100=0;} latest;
+struct Ip {
+  operator uint32_t()const{return 0x0a000002;}
+  String toString()const{return "10.0.0.2";}
+};
+struct {
+  int status(){return WL_CONNECTED;}
+  Ip localIP(){return {};}
+  uint32_t subnetMask(){return 0xffffff00;}
+} WiFi;
+struct {
+  int method(){return HTTP_POST;}
+  String host=kLocalDomain,screen="devices";
+  uint32_t local=0x0a000002,remote=0x0a000001;
+  auto client(){return *this;}
+  auto localIP(){return local;}
+  auto remoteIP(){return remote;}
+  String header(const char*){return screen;}
+  String hostHeader(){return host;}
+} server;
+''' + checks + r'''
+int main(){
+  assert(navParked()&&onNavigationStation());
+  server.host="10.0.0.2";assert(onNavigationStation());
+  origin=false;assert(!onNavigationStation());origin=true;
+  server.screen="";assert(!onNavigationStation());server.screen="devices";
+  server.host="192.168.4.1";assert(!onNavigationStation());server.host=kLocalDomain;
+  server.remote=0x0a000101;assert(!onNavigationStation());server.remote=0x0a000001;
+  server.local=0xc0a80401;assert(!onNavigationStation());
+  latest.gear=4;assert(!navParked());latest.gear=1;
+  latest.speedKphX100=1;assert(!navParked());latest.speedKphX100=0;
+  latest.speedValid=false;assert(navParked());
+  latest.gear=255;assert(!navParked());latest.gear=1;latest.speedValid=true;
+  online=false;assert(!navParked());
+}
+''')
+        self.assertIn('if(forget&&!direct)',source)
+
+    def test_dashboard_sleep_override_and_bluetooth_handoff(self):
+        wifi = r'''
+enum wifi_ps_type_t { WIFI_PS_NONE, WIFI_PS_MIN_MODEM, WIFI_PS_MAX_MODEM };
+constexpr int ESP_OK=0;
+wifi_ps_type_t current=WIFI_PS_MAX_MODEM;
+bool fail=false;
+int writes=0;
+int esp_wifi_get_ps(wifi_ps_type_t* mode){*mode=current;return 0;}
+int esp_wifi_set_ps(wifi_ps_type_t mode){
+  if(fail)return -1;
+  current=mode;++writes;return 0;
+}
+'''
+        run_cpp(r'''
+#include "dashboard_power.hpp"
+#include <cassert>
+int main(){
+  auto& power=dashboardPower;
+  uint32_t now=UINT32_MAX-300;
+  power.service(now,true,false);assert(writes==0);
+  power.request(now);
+  power.service(now,false,false);power.service(now,true,true);assert(writes==0);
+  power.service(now,true,false);assert(current==WIFI_PS_NONE && power.active());
+  for(int i=0;i<10;i++){
+    now+=500;power.request(now);power.service(now,true,false);
+  }
+  assert(writes==1);
+  power.service(now+2999,true,false);assert(power.active());
+  power.service(now+3000,true,false);assert(!power.active()&&current==WIFI_PS_MAX_MODEM);
+  power.service(now+3001,true,false);assert(writes==2);
+  now+=3100;power.request(now);power.service(now,true,false);
+  fail=true;assert(!power.restore()&&power.active());
+  fail=false;assert(power.restore()&&!power.active());
+  power.service(now,true,true);assert(current==WIFI_PS_MAX_MODEM);
+  power.service(now,true,false);assert(power.active());
+  power.service(now,false,false);assert(!power.active()&&current==WIFI_PS_MAX_MODEM);
+}
+''', {'esp_wifi.h':wifi})
+        worker=(SRC/'nav_worker.cpp').read_text()
+        self.assertLess(worker.index('dashboardPower.restore()'),worker.index('xQueueSend('))
+
     def test_navigation_only_firmware(self):
         page=(ROOT/'web/index.html').read_text()
         firmware=''.join(path.read_text() for path in SRC.iterdir() if path.suffix in ('.cpp','.hpp','.inc'))
@@ -37,7 +129,7 @@ class C3Connections(unittest.TestCase):
         suspend = code[code.index('void suspend('):code.index('bool schedule(')]
         radio = code[code.index('bool needsRadio()'):code.index('void shutdown()')]
         wake = code[code.index('void appendStatus('):code.index('  portENTER_CRITICAL', code.index('void appendStatus('))]
-        schedule = worker[worker.index('TickType_t serviceRadio()'):worker.index('void run(')]
+        schedule = worker[worker.index('bool stopRadio()'):worker.index('void run(')]
         run_cpp(r'''
 #include <atomic>
 #include <cassert>
@@ -45,7 +137,13 @@ class C3Connections(unittest.TestCase):
 uint32_t now=UINT32_MAX-2200;
 uint32_t millis(){return now;}
 bool enqueue=true;
-unsigned wakes=0, stops=0, steps=0;
+unsigned wakes=0, stops=0, steps=0, clients=0;
+bool initialized=false;
+struct NimBLEDevice {
+  static unsigned getCreatedClientCount(){return clients;}
+  static bool deinit(bool clear){assert(clear&&!clients);return true;}
+  static bool isInitialized(){return false;}
+};
 namespace route_ble {std::atomic<uint32_t> demand{0};}
 namespace nav_worker {
 enum class Op {Wake};
@@ -59,12 +157,12 @@ enum {Idle,Busy} state=Idle;
 bool configured(){return true;}
 void step(bool radio){assert(radio);++steps;}
 void idle(){}
+void releaseRadio(){++stops;}
 ''' + requested + suspend + radio + wake + r'''
 }
 }
 using TickType_t=int;
-bool ensure(){return true;}
-void stopRadio(){++stops;}
+bool ensure(){initialized=true;return true;}
 constexpr int portMAX_DELAY=-1;
 int pdMS_TO_TICKS(int ms){return ms;}
 ''' + schedule + r'''
@@ -76,7 +174,10 @@ int main(){
   appendStatus(out,true);assert(wakes==1&&serviceRadio()==20&&steps==1);
   now+=500;appendStatus(out,true);assert(wakes==1);
   now+=2999;assert(needsRadio()&&serviceRadio()==20);
-  now++;assert(!needsRadio()&&serviceRadio()==portMAX_DELAY&&stops==1);
+  now++;clients=1;
+  assert(!needsRadio()&&serviceRadio()==100&&!stops&&initialized);
+  clients=0;assert(serviceRadio()==portMAX_DELAY&&stops==1&&!initialized);
+  assert(serviceRadio()==portMAX_DELAY&&stops==1);
   enqueue=false;appendStatus(out,true);assert(!needsRadio()&&wakes==2);
   enqueue=true;appendStatus(out,true);assert(needsRadio()&&wakes==3);
   suspend(true);appendStatus(out,true);assert(!needsRadio()&&serviceRadio()==portMAX_DELAY);
@@ -93,6 +194,21 @@ int main(){
 #include <deque>
 #include <memory>
 #include <vector>
+#include <cstring>
+#include <string>
+#include <sys/socket.h>
+struct String:std::string{
+  using std::string::string;
+  bool equalsIgnoreCase(const char* v)const{return !strcasecmp(c_str(),v);}
+};
+static std::string sent;
+static bool shortWrite=false;
+static int fakeSend(int fd,const char* bytes,size_t size,int flags){
+  assert(fd>=0&&flags==MSG_DONTWAIT);
+  sent.assign(bytes,size);
+  return int(size)-int(shortWrite);
+}
+#define send fakeSend
 uint32_t now=UINT32_MAX-20;
 uint32_t millis(){return now;}
 struct Socket {int id; bool ready=false,open=true;};
@@ -106,6 +222,12 @@ struct WiFiClient {
 enum Status{HC_NONE,HC_WAIT_READ};
 struct WebServer {
   Status _currentStatus=HC_NONE;
+  unsigned _currentVersion=1;
+  String connection="keep-alive";
+  bool body=false;
+  String header(const char*){return connection.c_str();}
+  bool hasHeader(const char*){return body;}
+  void (*respond)(WebServer*)=nullptr;
   WiFiClient _currentClient;
   uint32_t _statusChange=0;
   std::deque<WiFiClient> accepted;
@@ -118,6 +240,7 @@ struct WebServer {
     }
     if(!_currentClient.available())return;
     handled.push_back(_currentClient.fd());
+    if(respond)respond(this);
     if(_currentClient.fd()==2)now+=510;
     _currentClient.stop();_currentStatus=HC_NONE;
   }
@@ -126,6 +249,36 @@ struct WebServer {
         run_cpp(r'''
 #include "dashboard_server.hpp"
 int main(){
+  {
+    DashboardServer d;
+    d.respond=[](WebServer* server){
+      server->_currentClient.socket->ready=false;
+      static_cast<DashboardServer*>(server)->sendDashboard("{\"linked\":true}");
+    };
+    auto phone=std::make_shared<Socket>(Socket{10,true});
+    d.accepted={{phone}};
+    d.handleClient();
+    assert(sent.find("Content-Length: 15\r\nConnection: keep-alive\r\n\r\n{\"linked\":true}")!=std::string::npos);
+    for(unsigned i=0;i<120;i++){
+      now+=500;phone->ready=true;d.handleClient();
+    }
+    assert(d.statusReads==121 && d.statusReused==120 && d.handled.size()==121);
+    auto other=std::make_shared<Socket>(Socket{11,true});
+    auto third=std::make_shared<Socket>(Socket{12,true});
+    d.accepted={{other},{third}};d.handleClient();d.handleClient();
+    assert(third.use_count()==1 && sent.find("Connection: close")!=std::string::npos);
+    now+=2001;d.handleClient();assert(phone.use_count()==1 && other.use_count()==1);
+    d.connection="close";phone->ready=true;d.accepted={{phone}};d.handleClient();
+    assert(phone.use_count()==1);
+    d.connection="";d.body=true;phone->ready=true;d.accepted={{phone}};d.handleClient();
+    assert(phone.use_count()==1);
+    d.body=false;d._currentVersion=0;phone->ready=true;d.accepted={{phone}};d.handleClient();
+    assert(phone.use_count()==1);
+    d._currentVersion=1;shortWrite=true;phone->ready=true;d.accepted={{phone}};d.handleClient();
+    assert(phone.use_count()==1 && d.statusWriteFailures==1);
+    shortWrite=false;
+  }
+  now=UINT32_MAX-20;
   DashboardServer s;
   auto a=std::make_shared<Socket>(Socket{1});
   auto b=std::make_shared<Socket>(Socket{2,true});
@@ -151,7 +304,7 @@ int main(){
 
     def test_vehicle_address_type_order_and_failure_states(self):
         code = (SRC / 'route_ble.cpp').read_text()
-        labels = code[code.index('enum State'):code.index('struct Credentials')]
+        labels = code[code.index('NimBLEUUID vehicleUuid'):code.index('struct Credentials')]
         page = (ROOT / 'web/index.html').read_text()
         messages = page[page.index('const routeStates'):page.index('let navReading')]
         for label in re.findall(r'"([a-z_]+)"', labels):
@@ -164,6 +317,7 @@ int main(){
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <vector>
 struct NimBLEAddress{
   uint8_t raw[6]{},type=0;
   NimBLEAddress()=default;
@@ -182,22 +336,46 @@ NimBLEAddress target;
 int stage=0,lock=0;
 void portENTER_CRITICAL(int*){}
 void portEXIT_CRITICAL(int*){}
-struct NimBLEUUID{NimBLEUUID(const char*){}};
-const char *serviceId="",*writeId="",*notifyId="";
+struct NimBLEUUID{
+  uint32_t id;
+  NimBLEUUID(uint32_t a,uint16_t b,uint16_t c,uint64_t d):id(a){
+    assert(b==0xb2d1&&c==0x43f0&&d==0x9b88960cebf8b91eULL);
+  }
+  bool operator==(const NimBLEUUID& other)const{return id==other.id;}
+};
+NimBLEUUID vehicleUuid(uint32_t);
 struct NimBLERemoteCharacteristic {
-  bool canWrite(){return true;}
-  bool canIndicate(){return true;}
-  bool canNotify(){return false;}
-  template<class T>bool subscribe(bool notify,T,bool){assert(!notify);return stage!=4;}
-} ch;
-struct Service{auto getCharacteristic(NimBLEUUID){return &ch;}} svc;
+  uint32_t id;
+  auto getUUID(){return vehicleUuid(id);}
+  bool canWrite(){assert(id==0x212);return stage!=7;}
+  bool canIndicate(){return stage!=8&&stage!=10;}
+  bool canNotify(){return stage==10;}
+  template<class T>bool subscribe(bool notify,T,bool ack){
+    assert(id==0x213&&notify==(stage==10)&&ack);return stage!=4;
+  }
+} tx{0x212},rx{0x213},other{0x214};
+struct Service{
+  uint32_t id;
+  auto getUUID(){return vehicleUuid(id);}
+  std::vector<NimBLERemoteCharacteristic*> getCharacteristics(bool refresh){
+    assert(id==0x211&&refresh);
+    if(stage==5)return {&other,&rx};
+    if(stage==6)return {&tx,&other};
+    return {&other,&rx,&tx};
+  }
+} svc{0x211},unrelated{0x1812};
 struct NimBLEClient {
   void setConnectTimeout(unsigned){}
   bool connect(const NimBLEAddress& a){
     assert(!memcmp(a.getVal(),target.getVal(),6)&&a.getType()==target.getType());
     return stage!=2;
   }
-  auto getService(NimBLEUUID){return stage==3?nullptr:&svc;}
+  bool isConnected(){return stage!=9;}
+  std::vector<Service*> getServices(bool refresh){
+    assert(refresh);
+    if(stage==3)return {&unrelated};
+    return {&unrelated,&svc};
+  }
 } client;
 struct NimBLEDevice{static auto createClient(){return stage==1?nullptr:&client;}};
 using StreamBufferHandle_t=void*;
@@ -215,15 +393,25 @@ int main(){
   const uint8_t bytes[]={0xc7,0x23,0x01,0x45,0x56,0x67};
   for(uint8_t type:{0,1}){
     target=NimBLEAddress(bytes,type);
+    NimBLEAddress restored;
+    assert(!recent.take(restored,10));
+    recent.remember(target,UINT32_MAX-100);
+    assert(recent.take(restored,50)&&restored.getType()==type&&!memcmp(target.raw,restored.raw,6));
+    assert(!recent.take(restored,51));
+    recent.remember(target,100);
+    assert(!recent.take(restored,900100));
     NimBLEAdvertisedDevice d{radio.name,target};
     radio.scan=false;radio.matched=false;advertisement(&d);assert(!radio.matched);
     radio.scan=true;d.name="S0123456789abcd00C";advertisement(&d);assert(!radio.matched);
     d.name=radio.name;advertisement(&d);assert(radio.matched);
     d.address={};advertisement(&d);
     State failure=Empty;stage=0;assert(openConnection(failure));
-    for(auto expected:{Busy,LinkFailed,ServiceFailed,SubscribeFailed}){
+    assert(radio.tx==&tx);
+    for(auto expected:{Busy,LinkFailed,ServiceFailed,SubscribeFailed,TxMissing,RxMissing,
+                       TxMissing,RxMissing,Disconnected}){
       ++stage;assert(!openConnection(failure));assert(failure==expected);
     }
+    stage=10;assert(openConnection(failure)&&radio.tx==&tx);
   }
 }
 ''')

@@ -89,9 +89,17 @@ C3 在有客户端读取旧预览接口时每秒发送一次 op8 并缓存快照
 
 当前不提供防重放或密码学认证，sequence 用于请求/回执匹配，不代表授权。HTTP 接口限制本地 Origin，Wi-Fi 使用每设备 WPA 密码，台架发送另受主控实体跳线限制。
 
-## 业务配置与快照（BusinessConfig / BusinessSnapshot）
+## C3 仪表盘和导航蓝牙
 
 C3 v0.3.4 通过 `GET /api/status` 的 `X-Dashboard-Compact: 1` 请求头选择首页精简回复，返回 `compact: true`。不带该头时仍返回完整状态。横屏首页还带 `X-Dashboard-Screen: home` 续订导航。该头用于 `GET /api/business` 时只读一次配置，不启动周期查询。C3 的 `/api/business/schema` 和 `/api/advanced/schema` 采用 `Content-Encoding: gzip`，浏览器自动解压。自写 HTTP 客户端按响应头解压后再解析 JSON。USB 管理端保持原格式。
+
+从 v0.3.6 起，精简状态请求可加 `X-Dashboard-Init: 1` 查询引导步骤 `setup_step`（`password`、`wifi`、`ready`）。仅无请求体的 HTTP/1.1 精简状态 GET 可保持连接，最多同时保留两条，空闲超时 2 秒。客户端须允许服务器关闭连接。`GET /api/system/c3` 提供累计读取、连接复用、写入失败计数 `dashboard_reads`、`dashboard_reused`、`dashboard_write_failures`，以及临时关闭 STA 省电的状态 `dashboard_awake`。
+
+`GET /api/navigation` 返回 `state`、`configured`、`paired`、`busy`、`editable`、`can_forget` 及 v0.3.7 起的 `ble_error`。错误码为 NimBLE 最近一次失败时提供的值，0 不保证成功。只有通过认证后成功读取 DriveState 才会保存配对。有效导航期间横屏精简状态按可用性提供 `navigation.active`、`km`、`minutes` 和 `arrival_percent`。离线或摘要过期时省略整个对象。
+
+`POST /api/navigation` 接受不超过 96 字节的表单，配对传 `action=pair` 和 `vin`（已有记录可留空），清除传 `action=forget`。202 仅表示入队。操作前须完成初始密码修改，主控在线，车辆停在 P 挡，且未在维护。车速信号有效时还须为零，信号缺失时不能据此推断车速。清除限直连管理热点。通过 STA 配对要求连接到 C3 的 STA 地址、同一子网、Host 为本站 IP 或已注册的本地域名、浏览器提供的 Origin 与本站匹配，并带 `X-Dashboard-Screen: devices`。HTTP 不提供客户端身份认证，只在可信网络中使用。
+
+## 业务配置与快照（BusinessConfig / BusinessSnapshot）
 
 类型8的普通配置是固定96字节参数（byte0 schema=1；57个字段小端紧凑排列，尾部保留零）。唯一字段表为 `tools/business_schema.json`，生成C++/Python描述符；`GET /api/business/schema`给页面同一表。未知schema、尾部非零、字段越界、掩码不支持、车型/转向灯或重复总线映射一律Invalid；拒绝时旧配置不变。Continuous AP需对应车型支持的方法。配置不含任何CAN ID或待发字节。
 

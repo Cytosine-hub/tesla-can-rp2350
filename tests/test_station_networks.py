@@ -170,6 +170,12 @@ async function readJson(path,body){calls.push({path,body});if(error)throw error;
         cases=r'''
 (async()=>{
 const saved=[{ssid:'<img src=x onerror=alert(1)>',secured:true},{ssid:'司机二',secured:true}];
+let warnings=0;
+globalThis.confirm=msg=>{warnings++;assert.match(msg,/重启 C3/);return false;};
+renderSavedNetworks({ap:false,saved:[saved[1]],station_enabled:true,station_ssid:'司机二'});
+await c3Action('/api/wifi',{op:'forget',ssid:'司机二'});
+await c3Action('/api/wifi',{enabled:0});
+assert.equal(warnings,2);assert.equal(calls.length,0);
 renderSavedNetworks({saved,station_enabled:true});
 assert.equal($('wifi-saved-count').textContent,'2 / 3');
 assert.equal($('wifi-saved').children[0].children[0].children[0].textContent,saved[0].ssid);

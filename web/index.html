@@ -5,6 +5,7 @@
 <!-- Visual reference: P4-CAN Universal dashboard, pinned in third_party/manifest.json. -->
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#e8e7e2">
+<link rel="icon" href="data:,">
 <title>Tesla CAN · RP2350</title>
 <style>
 /* Dashboard layout based on the GPLv3 upstream P4-CAN dashboard. */
@@ -489,7 +490,7 @@ html.instrument {
   <details id="nav-setup" class="detail-card">
     <summary>车机导航蓝牙</summary>
     <div class="detail-form">
-      <p class="detail-note">首次配对请停在 P 挡，连接已修改密码的 C3 热点，准备好实体钥匙卡。仅申请车辆监测权限。</p>
+      <p class="detail-note">停车挂 P 挡，连接 C3 热点或与 C3 共用可信的 Wi-Fi（含手机热点）。准备实体钥匙卡，仅确认车辆监测权限。</p>
       <form id="nav-form" method="post" autocomplete="off">
         <div id="nav-vin-row"><label for="nav-vin">车辆识别码 VIN（控制 → 软件）</label>
         <input id="nav-vin" type="text" minlength="17" maxlength="17" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="输入 17 位 VIN" disabled></div>
@@ -907,43 +908,43 @@ function recheckHomeSwitches() {
  if(!homeSync || activeScreen!=='home')return;
  businessFresh=false;
  homeSync.pending.add('/api/business');
+ homeSync.round=[...homeSync.pending];
  homeSync.attempts=0;
  homeSync.after=0;
 }
 async function syncHome() {
  const job=homeSync;
- if(!job || !job.pending.size || job.attempts>=3 || performance.now()<job.after ||
+ if(!job || !job.round.length || job.attempts>=3 || performance.now()<job.after ||
     polling || busy || maintenanceBusy || firmwareTransfer || !fresh)return;
+ // One entry read per successful status cycle. A slow resource cannot
+ // consume all attempts for the other resources or delay the next status.
+ const path=job.round[0];
  polling=true;
  const controller=pollController=new AbortController();
  const valid=()=>homeSync===job && !controller.signal.aborted && !document.hidden &&
   activeScreen==='home' && !busy && !maintenanceBusy && !firmwareTransfer && current?.boot_id===job.boot;
  try {
-  for(const path of job.pending) {
-   if(!valid() || !fresh)return;
-   if(path==='/api/business/schema'){
-    await loadBusinessSchema(controller.signal);
-    if(businessSchema)job.pending.delete(path);
-    continue;
-   }
-   let value;
+  let value;
+  if(path==='/api/business/schema')await loadBusinessSchema(controller.signal);
+  else {
    try { value=await pollRead(path,controller.signal); }
-   catch(error) {
-    if(error.name==='TypeError')break;
-    continue;
-   }
-   if(!valid())return;
-   if(!value?.supported)continue;
-   if(path==='/api/business'){
-    if(!value.linked || !Number.isInteger(value.settings?.preview_mask))continue;
+   catch(_) { /* Retry this resource only after completing the round. */ }
+  }
+  if(!valid())return;
+  if(path==='/api/business/schema'){
+   if(businessSchema)job.pending.delete(path);
+  } else if(path==='/api/business'){
+   if(value?.supported && value.linked && Number.isInteger(value.settings?.preview_mask)){
     renderBusiness(value);
-   } else {
-    if(value.boot_id!==job.boot)continue;
-    renderSystem(value);
+    job.pending.delete(path);
    }
+  } else if(value?.supported && value.boot_id===job.boot){
+   renderSystem(value);
    job.pending.delete(path);
   }
-  if(job.pending.size && valid()){
+  job.round.shift();
+  if(!job.round.length && job.pending.size){
+   job.round=[...job.pending];
    job.after=performance.now()+1500*(++job.attempts);
    if(job.attempts===3 && (!businessFresh || !businessSchema))setText('message','开关同步失败，请重新进入首页重试。');
   }
@@ -962,20 +963,44 @@ function homeStatus(state) {
  }
  systemState=null;
  silentControls();
- const pending=new Set(['/api/business','/api/system/rp']);
+ const pending=new Set(['/api/business']);
  if(!businessSchema)pending.add('/api/business/schema');
- homeSync={boot:state.boot_id,pending,attempts:0,after:0};
+ pending.add('/api/system/rp');
+ homeSync={boot:state.boot_id,pending,round:[...pending],attempts:0,after:0};
 }
 // Status polling stays independent of slower diagnostics and configuration reads.
 let statusReading=false,statusController=null,polling=false,pollController=null;
-let statusExpiry=null,statusFailures=0;
-function statusGap(expired) {
+let statusExpiry=null,statusFailures=0,statusDue=0;
+let statusTimer=null,statusCycle=0;
+function stopStatusLoop(){
+ ++statusCycle;
+ clearTimeout(statusTimer);
+ statusTimer=null;
+ statusController?.abort();
+}
+async function runStatusLoop(){
+ if(document.hidden)return;
+ const cycle=++statusCycle,started=performance.now();
+ clearTimeout(statusTimer);
+ statusTimer=null;
+ try { await pollStatus(); }
+ finally {
+  // A response arriving just after 500 ms must not cost another whole tick.
+  if(cycle===statusCycle && !document.hidden)
+   statusTimer=setTimeout(runStatusLoop,Math.max(0,500-(performance.now()-started)));
+ }
+}
+function statusGap(expired,earlyRetry=false) {
  if(document.hidden)return;
  fresh=false;
  const lost=statusFailures>=2;
  if(lost && homeSync)resetHomeSync();
- setText('connection',lost?'C3 无响应':statusFailures?'正在重连':'等待刷新');
- $('connection').className='badge '+(lost?'offline':'pending');
+ // A locally cancelled read can be retried inside the previous sample's
+ // lifetime. Disable controls now. Expiry still clears the display on time.
+ if(!earlyRetry || expired || lost){
+  setText('connection',lost?'C3 无响应':statusFailures?'正在重连':'等待刷新');
+  $('connection').className='badge '+(lost?'offline':'pending');
+ }
  if(expired && current)renderOverview({...current,linked:false,unavailable:true});
  controls();
 }
@@ -983,14 +1008,20 @@ async function pollRead(path,signal) {
  const controller=new AbortController();
  const abort=()=>controller.abort();
  if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
- const timeout=setTimeout(abort,1500);
+ // A stuck dashboard read should leave time for one fresh GET. Keep a
+ // longer timeout for the initial connection and for sustained outages.
+ const remaining=statusDue-performance.now();
+ const deadline=activeScreen==='home' && path==='/api/status' && statusExpiry!==null && !statusFailures
+  ? Math.max(500,Math.min(900,remaining-80)) : 1500;
+ const timeout=setTimeout(abort,deadline);
  try {
   let headers;
   if(activeScreen==='home' && path==='/api/status'){
    headers={'X-Dashboard-Compact':'1'};
-   if(document.documentElement?.classList?.contains('instrument'))headers['X-Dashboard-Screen']='home';
+   if(!networkGuideChecked)headers['X-Dashboard-Init']='1';
+   if(homeSync && document.documentElement?.classList?.contains('instrument'))headers['X-Dashboard-Screen']='home';
   }
-  if(activeScreen==='home' && path==='/api/business')headers={'X-Dashboard-Screen':'home'};
+  if(activeScreen==='home' && (path==='/api/business'||path==='/api/system/rp'))headers={'X-Dashboard-Screen':'home'};
   const response=await fetch(path,{cache:'no-store',signal:controller.signal,headers});
   if(!response.ok)throw Error('读取失败');
   return await response.json();
@@ -1006,7 +1037,7 @@ async function pollStatus() {
  } catch(error) {
   if(!document.hidden && !controller.signal.aborted){
    ++statusFailures;
-   statusGap(statusExpiry===null);
+   statusGap(statusExpiry===null,error.name==='AbortError' && activeScreen==='home');
   }
   return;
  } finally {statusReading=false;if(statusController===controller)statusController=null;}
@@ -1016,7 +1047,12 @@ async function pollStatus() {
  // apparent transport failure. Never extend the RP freshness deadline.
  if(state.linked){
   const age=Number.isFinite(state.status_age_ms)?Math.max(0,state.status_age_ms):0;
-  statusExpiry=setTimeout(()=>{statusExpiry=null;statusGap(true);},Math.max(0,1500-age));
+  const ttl=Math.max(0,1500-age);
+  statusDue=performance.now()+ttl;
+  statusExpiry=setTimeout(()=>{statusExpiry=null;statusGap(true);},ttl);
+ }
+ if(activeScreen==='home' && !networkGuideChecked && ['password','wifi','ready'].includes(state.setup_step)){
+  renderNetworkGuide({password_change_required:state.setup_step==='password',station_configured:state.setup_step==='ready'});
  }
  if(activeScreen==='home')homeStatus(state);
  render(state);
@@ -1058,13 +1094,15 @@ async function poll() {
  finally {polling=false;if(pollController===controller)pollController=null;}
 }
 function refreshVisiblePage() {
- if(document.hidden || firmwareTransfer)return;
- void pollStatus();void poll();
- if(activeScreen==='wireless'||!networkGuideChecked||!$('network-guide').hidden)void refreshWiFi();
+ if(document.hidden)return;
+ void runStatusLoop();
+ if(firmwareTransfer)return;
+ void poll();
+ if(activeScreen==='wireless'||(activeScreen!=='home'&&!networkGuideChecked)||!$('network-guide').hidden)void refreshWiFi();
  if(activeScreen==='devices')void refreshHotspot();
 }
 function pageVisibilityChanged() {
- statusController?.abort();pollController?.abort();
+ stopStatusLoop();pollController?.abort();
  resetHomeSync();
  clearTimeout(statusExpiry);statusExpiry=null;statusFailures=0;
  if(document.hidden) {
@@ -1097,7 +1135,11 @@ function silentControls(){
 async function readJson(url,fields=null,timeout=3000){
  const options={cache:'no-store',signal:AbortSignal.timeout(timeout)};
  if(fields===null && url==='/api/business' && activeScreen==='home')options.headers={'X-Dashboard-Screen':'home'};
- if(fields!==null)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(fields)});const r=await fetch(url,options);const v=await r.json();if(!r.ok||v.error)throw Error(apiError(v.error)||'操作失败');return v;}
+ if(fields!==null){
+  Object.assign(options,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(fields)});
+  if(url==='/api/navigation')options.headers['X-Dashboard-Screen']='devices';
+ }
+ const r=await fetch(url,options);const v=await r.json();if(!r.ok||v.error)throw Error(apiError(v.error)||'操作失败');return v;}
 function renderSystem(v){systemState=v;const ready=v.supported&&fresh&&!firmwareTransfer&&v.boot_id===current?.boot_id;document.querySelectorAll('[data-rp-system]').forEach(e=>e.disabled=!ready||maintenanceBusy);$('journal-download').disabled=!ready||maintenanceBusy||v.journal||!v.journal_count;setText('system-state',(current?.simulation||v.simulation)?'模拟器 · 不发送 CAN 报文':!v.supported?'当前连接下无法读取主控维护状态。':(v.hold?'CAN 已停机':'CAN 运行中')+' · '+(v.execution?'业务发送已启用':'仅预览 / 业务输出关闭')+' · 空闲内存 '+v.free_heap+' B · 错误记录 '+v.journal_count+' / 累计 '+v.journal_total+' · TX '+v.can_tx.join('/')+' · RX '+v.can_rx.join('/'));setText('device-system-state',!ready?'主控未连接':v.hold?'CAN 已停机 · 功能已暂停':'CAN 运行中');silentControls();updateControls();}
 async function systemRead(){try{renderSystem(await readJson('/api/system/rp'));}catch(_){renderSystem({supported:false});}}
 async function systemCommand(op,argument=0){if(busy||maintenanceBusy||firmwareTransfer)return;maintenanceBusy=true;controls();try{renderSystem(await readJson('/api/system/rp',{op,argument}));$('device-message').textContent=$('message').textContent=$('system-message').textContent='主控已确认维护操作。';await poll();}catch(e){systemState=null;$('device-message').textContent=$('message').textContent=$('system-message').textContent=e.message;silentControls();}finally{maintenanceBusy=false;await systemRead();controls();}}
@@ -1108,6 +1150,13 @@ $('journal-download').onclick=async()=>{try{const lines=['at_ms,bus,kind,first,s
 $('telemetry-refresh').onclick=async()=>{try{const rows=[];let generation=null;for(let page=0;page<2;page++){const v=await readJson('/api/telemetry?page='+page);if(!v.supported||generation!==null&&generation!==v.generation)throw Error('诊断不可用或配置已变化');generation=v.generation;rows.push(...v.rows);}$('telemetry-values').replaceChildren();for(const v of rows){const tr=document.createElement('tr');for(const item of [v.name,v.age_ms===null?'—':v.value,v.age_ms===null?'未收到':v.age_ms+(v.age_ms>2000?'（过期）':'')]){const td=document.createElement('td');td.textContent=item;tr.append(td);}$('telemetry-values').append(tr);}$('telemetry-message').textContent='已读取配置代次 '+generation;}catch(e){$('telemetry-message').textContent=e.message;}};
 async function c3Action(path,fields,messageId='maintenance-message') {
  if (maintenanceBusy || firmwareTransfer) return;
+ if(path==='/api/wifi' && wifiState?.ap===false){
+  const last=fields.op==='forget' && wifiState.saved?.length===1;
+  const current=fields.op==='forget' && fields.ssid===wifiState.station_ssid;
+  if((last || fields.enabled===0) &&
+     !confirm('C3 管理热点已关闭。继续会断开管理页面，需要重启 C3 并连接它的热点才能重新设置。确定继续吗？'))return;
+  if(current && !last && !confirm('删除当前 Wi-Fi 会断开管理页面。C3 将尝试连接其他已保存的网络。确定继续吗？'))return;
+ }
  maintenanceBusy = true;
  updateControls();
  const message = $(messageId);
@@ -1226,6 +1275,9 @@ const routeStates = {
  scan_failed:'蓝牙扫描未能启动，请稍后重试。',missing:'未找到匹配的车辆，请确认车辆已唤醒、VIN 正确且在附近。',
  link_failed:'已找到车辆，蓝牙连接失败。请将 C3 靠近车辆后重试。',
  service_failed:'已连接蓝牙，未找到可用的车辆通信服务。',subscribe_failed:'已连接车辆，未能订阅蓝牙回复。',
+ tx_missing:'已找到车辆服务，但发送通道不可用。',rx_missing:'已找到车辆服务，但接收通道不可用。',
+ write_failed:'蓝牙请求发送失败，请靠近车辆后重试。',session_timeout:'等待车辆验证超时，请确认车辆已唤醒。',
+ read_timeout:'已建立监测会话，等待车辆数据超时。',
  disconnected:'车辆蓝牙连接已断开，请确认车辆仍在附近。',
  denied:'车辆未授权。请检查车机钥匙列表，必要时重新配对。',oversize:'本次车辆回复过长，稍后重试。',
  error:'本次蓝牙读取失败，请检查连接。',storage:'本机密钥读写失败，请检查设备。',busy:'蓝牙暂时不可用。'
@@ -1243,19 +1295,21 @@ async function navSetup(fields=null) {
   navConfig=v;
   if(fields)vin.value='';
   $('nav-vin-row').hidden=!!v.configured;
-  forget.hidden=!v.configured;
+  forget.hidden=!v.configured||v.can_forget===false;
   pair.textContent=v.paired?'重新配对':v.configured?'重试配对':'开始配对';
   const hint=v.busy && !['searching','connecting','card','verifying'].includes(v.state)?'正在处理…':routeStates[v.state];
-  const reason=!v.editable && hotspotEditable && systemState?.hold
+  const reason=!v.editable && systemState?.hold
    ?' 主控已停机，请先到「设置 → 诊断 / 恢复」恢复静默监听，等首页显示 P 挡。'
-   :!v.editable?' 修改配对请在 P 挡下直连已改密码的 C3 热点。':'';
+   :!v.editable?' 请确认已完成首次设置、主控在线、车辆停稳且在 P 挡，等待维护结束。'
+   :v.configured && !v.busy && v.can_forget===false?' 清除配对需直连 C3 热点。':'';
   setText('nav-message',hint+reason);
   pair.disabled=forget.disabled=vin.disabled=!v.editable||v.busy;
   if(v.busy)navTimer=setTimeout(navSetup,900);
-  else if(!v.editable&&hotspotEditable)navTimer=setTimeout(navSetup,3000);
- }catch(_){
+  else if(!v.editable)navTimer=setTimeout(navSetup,3000);
+ }catch(error){
   navConfig=null;
-  setText('nav-message','未能读取配对状态，请确认已连接新版本 C3 管理热点，收起后再展开。');
+  setText('nav-message',error.message==='nav_not_ready'?'配对条件已变化，请检查停车状态和网络。':'配对状态读取中断，正在重新查询。');
+  navTimer=setTimeout(navSetup,2500);
  }finally{navReading=false;}
 }
 $('nav-setup').ontoggle=()=>navSetup();
@@ -2198,7 +2252,7 @@ function navigateFromHash() {
  const targetScreen=routeSections.get(hash)||hash;
  if(targetScreen.startsWith('feature-') && !screens.has(targetScreen))mountFeaturePage(targetScreen);
  const active=screens.has(targetScreen)?targetScreen:'home';
- statusController?.abort();
+ stopStatusLoop();
  pollController?.abort();
  if(active==='home' || activeScreen==='home'){
   resetHomeSync();
@@ -2259,10 +2313,10 @@ navigateFromHash();
 controls();
 // navigateFromHash schedules the initial refresh. Stagger configuration
 // reads so the two periodic timers do not hit the C3 at the same instant.
-setInterval(pollStatus,500);
 setTimeout(()=>setInterval(poll,2000),250);
 document.addEventListener('visibilitychange',pageVisibilityChanged);
-window.addEventListener('pagehide',()=>{statusController?.abort();pollController?.abort();});
+window.addEventListener('pagehide',()=>{stopStatusLoop();pollController?.abort();});
+window.addEventListener('pageshow',event=>{if(event.persisted)pageVisibilityChanged();});
 setInterval(()=>{if((activeScreen==='wireless'||!networkGuideChecked||!$('network-guide').hidden)&&!document.hidden)void refreshWiFi();},3000);
 </script>
 </body>

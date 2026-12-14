@@ -6,6 +6,7 @@
 #include <ESPmDNS.h>
 #include "mdns_ipv4.hpp"
 #include "dashboard_server.hpp"
+#include "dashboard_power.hpp"
 #include <Preferences.h>
 #include "esp_ota_ops.h"
 #include "esp_task_wdt.h"
@@ -189,7 +190,7 @@ static bool parseNumber(const String& value, uint32_t& out) {
   }
   out = uint32_t(number); return true;
 }
-static String statusJson() {
+static String statusJson(const char* setupStep=nullptr) {
   // The 500 ms endpoint is shared by phones and the car. Append numeric
   // fields in place, with no floating point or intermediate JSON documents.
   String json;
@@ -200,6 +201,9 @@ static String statusJson() {
   else{
     json += ",\"ssid\":"; json += quotedApName();
     json += ",\"version\":\""; json += port_c3_version; json += '"';
+  }
+  if(setupStep){
+    json+=",\"setup_step\":\"";json+=setupStep;json+='"';
   }
   json += ",\"status_age_ms\":";
   if(statusSeen)json+=uint32_t(millis()-statusAt);else json+="null";
@@ -352,8 +356,8 @@ static void researchHttp(uint8_t operation){
   if(bridgeReply.code!=ResultCode::Ok){server.send(409,"application/json","{\"error\":\"research_rejected_stop_before_export\"}");return;}
   server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",researchJson());
 }
-static bool transactSystem(const SystemCommand& command){
-  if(!exchangePacket(systemCommandPacket(command,uint16_t(++sequence)),PacketType::SystemState))return false;
+static bool transactSystem(const SystemCommand& command,uint32_t timeout=kSettingsAckMs){
+  if(!exchangePacket(systemCommandPacket(command,uint16_t(++sequence)),PacketType::SystemState,timeout))return false;
   const uint8_t kind=command.op==10?2:command.op==13?3:1;
   return bridgeReply.code!=ResultCode::Ok || bridgeReply.data.payload[1]==kind;
 }
@@ -377,7 +381,11 @@ static void systemHttp(bool mutation,bool journal=false,bool bootCapture=false){
   if(mutation)for(int n=0;n<server.args();++n)ok=ok&&(server.argName(n)=="op"||server.argName(n)=="argument");
   SystemCommand checked;ok=ok&&readSystemCommand(systemCommandPacket(c,0),checked);for(int n=0;n<server.args();++n)for(int k=0;k<n;++k)if(server.argName(n)==server.argName(k))ok=false;
   if(!ok){server.send(400,"application/json","{\"error\":\"invalid_system_command\"}");return;}if(!linked()){server.send(503,"application/json","{\"error\":\"rp2350_offline\"}");return;}
-  if(!transactSystem(c)){server.send(504,"application/json","{\"error\":\"rp2350_timeout\"}");return;}if(bridgeReply.code==ResultCode::StorageError){server.send(500,"application/json","{\"error\":\"settings_save_failed\"}");return;}if(bridgeReply.code!=ResultCode::Ok){server.send(409,"application/json","{\"error\":\"system_conditions_not_met\"}");return;}server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",systemJson());
+  // The dashboard only needs a one-time mode read. Keep the standard ACK
+  // timeout for every write, maintenance operation and diagnostics request.
+  const bool home=!mutation&&!journal&&server.header("X-Dashboard-Screen")=="home";
+  if(!transactSystem(c,home?100:kSettingsAckMs)){server.send(504,"application/json","{\"error\":\"rp2350_timeout\"}");return;}
+  if(bridgeReply.code==ResultCode::StorageError){server.send(500,"application/json","{\"error\":\"settings_save_failed\"}");return;}if(bridgeReply.code!=ResultCode::Ok){server.send(409,"application/json","{\"error\":\"system_conditions_not_met\"}");return;}server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",systemJson());
 }
 struct StationSettings {
   uint8_t enabled = 0;
@@ -468,7 +476,7 @@ static void managementRoutes(){
     const auto free=ESP.getFreeHeap();
     const auto minimum=ESP.getMinFreeHeap();
     const auto largest=ESP.getMaxAllocHeap();
-    String json;json.reserve(352);
+    String json;json.reserve(512);
     json="{\"supported\":true,\"free_heap\":";json+=free;
     json+=",\"min_free_heap\":";json+=minimum;
     json+=",\"largest_free_block\":";json+=largest;
@@ -477,6 +485,10 @@ static void managementRoutes(){
     json+=",\"http_deferred\":";json+=server.deferred;
     json+=",\"http_slow_500ms\":";json+=server.slow;
     json+=",\"http_longest_ms\":";json+=server.longestMs;
+    json+=",\"dashboard_reads\":";json+=server.statusReads;
+    json+=",\"dashboard_reused\":";json+=server.statusReused;
+    json+=",\"dashboard_write_failures\":";json+=server.statusWriteFailures;
+    json+=",\"dashboard_awake\":";json+=dashboardPower.active()?"true":"false";
     if(WiFi.status()==WL_CONNECTED){json+=",\"wifi_rssi_dbm\":";json+=WiFi.RSSI();}
     json+=",\"uptime_ms\":";json+=millis();
     json+=",\"reset_pending\":";json+=resetToken?"true":"false";
@@ -585,14 +597,32 @@ static void configureHotspotRoutes() {
   });
 }
 
-static bool navEditable() {
-  return onManagementHotspot() && !hotspotPasswordRequired() && !networkMaintenanceActive()
-    && linked() && latest.gear==1;
+static bool navParked(){
+  // Gear has its own freshness gate on the RP. Some parked cars stop
+  // publishing speed. Never interpret a missing speed as a measured zero.
+  return linked() && latest.gear==1 && (!latest.speedValid || latest.speedKphX100==0);
+}
+static bool onNavigationStation(){
+  if(!stationEnabled || WiFi.status()!=WL_CONNECTED || !localOrigin())return false;
+  const auto local=WiFi.localIP();
+  const auto mask=uint32_t(WiFi.subnetMask());
+  auto client=server.client();
+  if(!mask || !uint32_t(local) || client.localIP()!=local ||
+     ((uint32_t(client.remoteIP())^uint32_t(local))&mask))return false;
+  const String host=server.hostHeader();
+  if(host!=local.toString() && !(mdnsReady && host==kLocalDomain))return false;
+  // A cross-origin form cannot set this header. localOrigin also checks
+  // the browser Origin when supplied. Do not enable CORS for this route.
+  return server.method()!=HTTP_POST || server.header("X-Dashboard-Screen")=="devices";
 }
 static void navHttp(){
   server.sendHeader("Cache-Control","no-store");
+  receive();
+  const bool direct=onManagementHotspot();
+  const bool editable=(direct || onNavigationStation()) && !hotspotPasswordRequired() &&
+    !networkMaintenanceActive() && navParked();
   if(server.method()==HTTP_POST){
-    if(!navEditable()){server.send(403,"application/json","{}");return;}
+    if(!editable){server.send(403,"application/json","{\"error\":\"nav_not_ready\"}");return;}
     uint32_t length=0;
     if(!server.header("Content-Type").startsWith("application/x-www-form-urlencoded")||
        !parseNumber(server.header("Content-Length"),length)||!length||length>96){
@@ -600,6 +630,7 @@ static void navHttp(){
     }
     const String action=server.arg("action");
     const bool forget=action=="forget";
+    if(forget&&!direct){server.send(403,"application/json","{\"error\":\"hotspot_only\"}");return;}
     String vin=server.arg("vin");vin.trim();vin.toUpperCase();
     if(!server.hasArg("action")||server.args()!=(forget?1:2)||
        (!forget&&(action!="pair"||!server.hasArg("vin")||
@@ -611,10 +642,11 @@ static void navHttp(){
       server.send(409,"application/json","{}");return;
     }
   }
-  server.send(server.method()==HTTP_POST?202:200,"application/json",route_ble::stateJson(navEditable()));
+  server.send(server.method()==HTTP_POST?202:200,"application/json",route_ble::stateJson(editable,direct));
 }
 static void configureHttp() {
-  const char* headers[] = {"Origin", "Content-Type", "Content-Length","X-Dashboard-Screen","X-Dashboard-Compact"};
+  const char* headers[] = {"Origin","Content-Type","Content-Length","Connection","Transfer-Encoding",
+                           "X-Dashboard-Screen","X-Dashboard-Compact","X-Dashboard-Init"};
   server.collectHeaders(headers, sizeof(headers)/sizeof(headers[0]));
   server.on("/api/navigation", HTTP_GET, navHttp);
   server.on("/api/navigation", HTTP_POST, navHttp);
@@ -626,6 +658,14 @@ static void configureHttp() {
     // A slow HTTP header can outlast a UART status interval. Consume any
     // pending CRC-checked packets before deciding whether the RP is offline.
     receive();
+    if(server.header("X-Dashboard-Compact")=="1"){
+      dashboardPower.request(millis());
+      const char* step=nullptr;
+      if(server.header("X-Dashboard-Init")=="1")
+        step=hotspotPasswordRequired()?"password":stationProfiles.count?"ready":"wifi";
+      server.sendDashboard(statusJson(step));
+      return;
+    }
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", statusJson());
   });
@@ -762,7 +802,7 @@ void loop() {
   consoleConnected = bool(Serial);
   serviceUpdate();
   receive();
-  route_ble::suspend(networkMaintenanceActive()||(route_ble::pending()&&(!linked()||latest.gear!=1)));
+  route_ble::suspend(networkMaintenanceActive()||(route_ble::pending()&&!navParked()));
   if(apReady||stationEnabled)server.handleClient();
   receive();
   // Network state changes are measured in seconds. Keep the millisecond
@@ -773,6 +813,9 @@ void loop() {
     lastNetworkCheck=now;
     if(stationEnabled||stationApplyPending||wifiScanning)serviceStationNetworks();
     if(apReady && stationEnabled)serviceHotspotClosure();
+    dashboardPower.service(now,stationEnabled && !apReady && WiFi.status()==WL_CONNECTED,
+        nav_worker::radioActive() || route_ble::needsRadio() || route_ble::pending() ||
+        wifiScanning || stationApplyPending || networkMaintenanceActive());
   }
   if(linked()&&!uploadStarted){
     const bool migrating=!restoreConsidered&&(savedBusinessValid||savedAdvancedValid);

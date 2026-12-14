@@ -4,6 +4,63 @@ import subprocess
 import unittest
 ROOT=Path(__file__).resolve().parents[1]
 class PagePollingTests(unittest.TestCase):
+    def test_dashboard_delays_do_not_skip_ticks_or_extend_sample_lifetime(self):
+        page=(ROOT/'web/index.html').read_text()
+        source=page[page.index('// Status polling stays independent'):page.index('function screenRequests(')]
+        harness=r'''
+const assert=require('node:assert/strict');
+const document={hidden:false,documentElement:{classList:{contains:()=>true}}};
+const activeScreen='home',firmwareTransfer=false,busy=false,maintenanceBusy=false;
+let fresh=false,current=null,shown=null,homeSync=null,networkGuideChecked=false;
+const badge={},$=()=>badge,setText=(key,val)=>badge.text=val,renderOverview=s=>shown=s;
+const controls=()=>{},homeStatus=()=>homeSync={},syncHome=()=>{},resetHomeSync=()=>homeSync=null;
+function render(s){current=s;fresh=s.linked;shown=s;badge.text='online'}
+function renderNetworkGuide(s){
+ assert.equal(s.password_change_required,false);assert.equal(s.station_configured,true);
+ networkGuideChecked=true;
+}
+let now=0,requests=0,pending=0,resolveRead;
+const performance={now:()=>now},timers=new Map();
+function setTimeout(callback,ms){const id={};timers.set(id,{at:now+ms,callback});return id;}
+function clearTimeout(id){timers.delete(id);}
+function fire(id){
+ const t=timers.get(id);assert(t);assert(t.at>=now);
+ timers.delete(id);now=t.at;return t.callback();
+}
+function fetch(path,{headers,signal}){
+ assert.equal(path,'/api/status');assert.equal(++pending,1);
+ assert.equal(headers['X-Dashboard-Init'],requests===0?'1':undefined);
+ assert.equal(headers['X-Dashboard-Screen'],homeSync?'home':undefined);
+ requests++;
+ return new Promise((resolve,reject)=>{
+  signal.addEventListener('abort',()=>{pending--;reject(new DOMException('cancelled','AbortError'))},{once:true});
+  resolveRead=()=>{pending--;resolve({ok:true,json:async()=>({linked:true,buses:[],status_age_ms:350,setup_step:'ready'})})};
+ });
+}
+'''
+        cases=r'''
+(async()=>{
+ let read=runStatusLoop();now=20;resolveRead();await read;
+ assert(networkGuideChecked&&fresh);
+ assert.equal(timers.get(statusTimer).at,500);
+ read=fire(statusTimer);now+=560;resolveRead();await read;
+ assert.equal(timers.get(statusTimer).at,1060);
+ read=fire(statusTimer);now+=20;resolveRead();await read;
+ const expires=statusExpiry;
+ read=fire(statusTimer);
+ const deadline=[...timers.keys()].find(k=>k!==expires);
+ assert.equal(timers.get(deadline).at, timers.get(expires).at-80);
+ fire(deadline);await read;
+ assert(!fresh);assert.equal(statusFailures,1);assert.equal(statusExpiry,expires);
+ read=fire(statusTimer);assert.equal(pending,1);
+ fire(expires);assert(shown.unavailable);assert.equal(badge.text,'正在重连');
+ now+=100;resolveRead();await read;assert(fresh&&!shown.unavailable);
+ read=fire(statusTimer);document.hidden=true;stopStatusLoop();await read;
+ assert.equal(statusTimer,null);assert.equal(pending,0);assert.equal(statusFailures,0);
+})().catch(e=>{console.error(e);process.exitCode=1});
+'''
+        subprocess.run(['node','-e',harness+source+cases],check=True)
+
     def test_status_gap_expiry_and_recovery(self):
         page=(ROOT/'web/index.html').read_text()
         source=page[page.index('// Status polling stays independent'):page.index('function screenRequests(')]
@@ -11,7 +68,7 @@ class PagePollingTests(unittest.TestCase):
 const assert=require('node:assert/strict'),document={hidden:false};
 const activeScreen='home',firmwareTransfer=false,busy=false,maintenanceBusy=false;
 let fresh=false,current=null,shown=null,disabled=true;
-const homeSync=null,homeStatus=()=>{},syncHome=()=>{};
+const homeSync=null,homeStatus=()=>{},syncHome=()=>{},networkGuideChecked=true;
 const badge={},$=()=>badge,setText=(id,value)=>badge.text=value;
 const renderOverview=s=>{shown=s},controls=()=>disabled=!fresh;
 function render(s){current=s;fresh=s.linked;renderOverview(s);controls()}
@@ -71,7 +128,7 @@ const loadDetailTelemetry=async()=>rendered.push('telemetry');
 let waitingResearch=null,waitingStatus=null,networkDown=false;
 async function fetch(path,options){
  requests.push(path);
- assert.equal(options.headers?.['X-Dashboard-Screen'],activeScreen==='home'&&(path==='/api/status'&&instrument||path==='/api/business')?'home':undefined);
+ assert.equal(options.headers?.['X-Dashboard-Screen'],activeScreen==='home'&&(path==='/api/status'&&instrument&&homeSync||path==='/api/business'||path==='/api/system/rp')?'home':undefined);
  assert.equal(options.headers?.['X-Dashboard-Compact'],path==='/api/status'&&activeScreen==='home'?'1':undefined);
  if(path==='/api/business'&&networkDown)throw TypeError('network interrupted');
  if(path==='/api/business'&&failBusiness>0){--failBusiness;throw Error('busy')}
@@ -97,7 +154,11 @@ assert(!screenRequests('feature-preheat').includes('/api/advanced'));
 const settle=()=>new Promise(r=>setImmediate(r));
 await poll();assert.deepEqual(requests,[]);
 await pollStatus();await settle();
-assert.deepEqual(requests,['/api/status','/api/business','/api/system/rp','/api/business/schema']);requests.length=0;
+assert.deepEqual(requests,['/api/status','/api/business']);requests.length=0;
+await pollStatus();await settle();
+assert.deepEqual(requests,['/api/status','/api/business/schema']);requests.length=0;
+await pollStatus();await settle();
+assert.deepEqual(requests,['/api/status','/api/system/rp']);requests.length=0;
 instrument=true;
 for(let i=0;i<120;i++){await pollStatus();if(i%4===0)await poll();}
 assert.deepEqual(requests,Array(120).fill('/api/status'));requests.length=0;
@@ -106,7 +167,9 @@ assert.deepEqual(requests,['/api/status']);requests.length=0;
 // A reboot invalidates old controls. Only failed resources retry, with a limit.
 boot++;failBusiness=1;await pollStatus();await settle();
 assert(!businessFresh && !businessCurrent);
-assert.deepEqual(requests,['/api/status','/api/business','/api/system/rp']);requests.length=0;
+assert.deepEqual(requests,['/api/status','/api/business']);requests.length=0;
+await pollStatus();await settle();
+assert.deepEqual(requests,['/api/status','/api/system/rp']);requests.length=0;
 await pollStatus();assert.deepEqual(requests,['/api/status']);requests.length=0;
 homeSync.after=0;await pollStatus();await settle();
 assert.deepEqual(requests,['/api/status','/api/business']);assert(businessFresh);requests.length=0;
@@ -119,14 +182,20 @@ linked=false;await pollStatus();await pollStatus();await settle();
 assert.deepEqual(requests,['/api/status','/api/status']);requests.length=0;
 linked=true;failBusiness=0;businessSchema=null;failSchema=1;
 await pollStatus();await settle();
-assert.deepEqual(requests,['/api/status','/api/business','/api/system/rp','/api/business/schema']);requests.length=0;
+assert.deepEqual(requests,['/api/status','/api/business']);requests.length=0;
+await pollStatus();await settle();
+assert.deepEqual(requests,['/api/status','/api/business/schema']);requests.length=0;
+await pollStatus();await settle();
+assert.deepEqual(requests,['/api/status','/api/system/rp']);requests.length=0;
 failSchema=0;homeSync.after=0;await pollStatus();await settle();
 assert.deepEqual(requests,['/api/status','/api/business/schema']);requests.length=0;
 // WebKit can tear down fetch before visibilitychange on a fast reload.
 networkDown=true;boot++;await pollStatus();await settle();
 assert.deepEqual(requests,['/api/status','/api/business']);requests.length=0;
-networkDown=false;homeSync.after=0;await pollStatus();await settle();
-assert.deepEqual(requests,['/api/status','/api/business','/api/system/rp']);requests.length=0;
+networkDown=false;await pollStatus();await settle();
+assert.deepEqual(requests,['/api/status','/api/system/rp']);requests.length=0;
+homeSync.after=0;await pollStatus();await settle();
+assert.deepEqual(requests,['/api/status','/api/business']);requests.length=0;
 activeScreen='feature-lane';networkDown=true;await poll();
 assert.deepEqual(requests,['/api/business']);requests.length=0;
 networkDown=false;await poll();
@@ -146,7 +215,7 @@ waitingStatus=true;const status=pollStatus();const count=rendered.length;
 document.hidden=true;pageVisibilityChanged();await status;
 assert.equal(rendered.length,count);assert.equal(statusReading,false);requests.length=0;
 await poll();assert.equal(requests.length,0);waitingStatus=null;
-document.hidden=false;firmwareTransfer=true;await pollStatus();await poll();assert.equal(requests.length,0);
+document.hidden=false;firmwareTransfer=true;await pollStatus();await poll();assert.equal(requests.length,0);stopStatusLoop();
 })().catch(e=>{console.error(e);process.exitCode=1});
 '''
         subprocess.run(['node','-e',harness+source+cases],check=True)

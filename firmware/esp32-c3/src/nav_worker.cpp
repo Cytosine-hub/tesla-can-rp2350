@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "nav_worker.hpp"
+#include "dashboard_power.hpp"
 #include "route_ble.hpp"
 #include <NimBLEDevice.h>
 #include <atomic>
@@ -29,18 +30,27 @@ bool ensure(){
   NimBLEDevice::setSecurityAuth(true,false,true);
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
   auto* scan=NimBLEDevice::getScan();
-  scan->setScanCallbacks(&callbacks,false);
+  // Allow a repeated advertisement when an earlier scan response was
+  // missed. The matching callback latches only the first matching peer.
+  scan->setScanCallbacks(&callbacks,true);
   scan->setActiveScan(true);
+  scan->setInterval(80);
+  scan->setWindow(32);
   scan->setMaxResults(0);
   initialized=true;
   return true;
 }
 
-void stopRadio(){
-  if(!initialized)return;
+bool stopRadio(){
+  if(!initialized)return true;
+  // deleteClient on a live connection queues a disconnect. The GAP
+  // callback owns the client until completion. Stopping the host early
+  // can leave our sole slot occupied and suppress the next advertisement.
+  if(NimBLEDevice::getCreatedClientCount())return false;
   const bool stopped=NimBLEDevice::deinit(true);
   initialized=NimBLEDevice::isInitialized();
   if(stopped)route_ble::releaseRadio();
+  return !initialized;
 }
 
 TickType_t serviceRadio(){
@@ -49,8 +59,7 @@ TickType_t serviceRadio(){
     return pdMS_TO_TICKS(20);
   }
   route_ble::idle();
-  stopRadio();
-  return portMAX_DELAY;
+  return stopRadio()?portMAX_DELAY:pdMS_TO_TICKS(100);
 }
 
 void run(void*){
@@ -80,6 +89,8 @@ void run(void*){
 
 // Only the Arduino loop enqueues work. All GATT calls stay on the worker.
 bool request(const Request& req){
+  // Never start a new BLE session with station power saving forced off.
+  if(!dashboardPower.restore())return false;
   if(!commands){
     commands=xQueueCreate(3,sizeof(Request));
     if(!commands)return false;

@@ -13,17 +13,21 @@
 namespace route_ble {
 using namespace route_monitor;
 namespace {
-constexpr char serviceId[]="00000211-b2d1-43f0-9b88-960cebf8b91e";
-constexpr char writeId[]="00000212-b2d1-43f0-9b88-960cebf8b91e";
-constexpr char notifyId[]="00000213-b2d1-43f0-9b88-960cebf8b91e";
+// Tesla vehicle-command BLE service and characteristics. Use full 128-bit
+// UUIDs even though the three identifiers differ only in their first word.
+NimBLEUUID vehicleUuid(uint32_t id){
+  return NimBLEUUID(id,0xb2d1,0x43f0,0x9b88960cebf8b91eULL);
+}
 enum State : uint8_t {
   Empty, Unpaired, Idle, Searching, Connecting, Card, Verifying, Online,
   ScanFailed, Missing, LinkFailed, ServiceFailed, SubscribeFailed, Disconnected,
+  TxMissing, RxMissing, WriteFailed, SessionTimeout, ReadTimeout,
   Denied, Oversize, Error, Storage, Busy, StateCount
 };
 const char* const labels[]={
   "empty","unpaired","idle","searching","connecting","card","verifying","online",
   "scan_failed","missing","link_failed","service_failed","subscribe_failed","disconnected",
+  "tx_missing","rx_missing","write_failed","session_timeout","read_timeout",
   "denied","oversize","error","storage","busy"
 };
 static_assert(sizeof labels/sizeof *labels==StateCount,"navigation states");
@@ -38,6 +42,7 @@ Credentials saved{};
 uint8_t pub[65]{};
 std::atomic<bool> known{false},paired{false},pairing{false},queued{false},paused{false};
 std::atomic<State> state{Empty};
+std::atomic<int> bleError{0};
 std::atomic<uint32_t> demand{0};
 portMUX_TYPE lock=portMUX_INITIALIZER_UNLOCKED;
 Trip trip{};
@@ -68,7 +73,7 @@ struct Radio {
   std::atomic<bool> overflow{false};
   char name[19]{};
   NimBLEAddress address{};
-  bool matched=false;
+  bool matched=false,tryingRecent=false;
   std::atomic<bool> scan{false};
   uint8_t rx[1200]{};
   size_t used=0;
@@ -77,6 +82,22 @@ struct Radio {
 };
 // Allocate receive storage only once the owner opts in.
 Radio* link=nullptr;
+// Worker only. A short-lived address hint survives radio teardown, never
+// a reboot. Pairing always scans. Every connection needs a fresh session.
+struct RecentPeer {
+  NimBLEAddress address{};
+  uint32_t last=0;
+  bool valid=false;
+  void remember(const NimBLEAddress& peer,uint32_t now){
+    address=peer;last=now;valid=true;
+  }
+  bool take(NimBLEAddress& out,uint32_t now){
+    if(!valid)return false;
+    valid=false; // one attempt, then rediscover if the vehicle has rotated its address
+    if(uint32_t(now-last)>=900000)return false;
+    out=address;return true;
+  }
+} recent;
 Bytes vin(){return {reinterpret_cast<const uint8_t*>(saved.vin),17};}
 bool due(uint32_t at){return int32_t(millis()-at)>=0;}
 bool requested(){auto t=demand.load();return t&&uint32_t(millis()-t)<3000;}
@@ -91,8 +112,11 @@ void disconnect(){
   publish();
 }
 void fail(State s){
+  if(link&&link->client)bleError=link->client->getLastError();
+  const bool rediscover=link&&link->tryingRecent&&s!=Denied;
+  if(link)link->tryingRecent=false;
   disconnect();pairing=false;state=s;
-  if(link)link->next=millis()+(s==Denied?60000:10000);
+  if(link)link->next=millis()+(s==Denied?60000:rediscover?500:10000);
 }
 bool send(const Packet& frame){
   auto& r=*link;
@@ -119,11 +143,24 @@ bool openConnection(State& failure){
   failure=LinkFailed;
   if(!r.client->connect(r.address))return false;
   failure=ServiceFailed;
-  auto* service=r.client->getService(NimBLEUUID(serviceId));
-  if(!service)return false;
-  r.tx=service->getCharacteristic(NimBLEUUID(writeId));
-  auto* notify=service->getCharacteristic(NimBLEUUID(notifyId));
-  if(!r.tx||!r.tx->canWrite()||!notify||(!notify->canIndicate()&&!notify->canNotify()))return false;
+  // Some peers answer primary-service discovery but not ATT Find By
+  // Type Value. Discover once, filter locally and never use handle order.
+  const auto serviceId=vehicleUuid(0x211),writeId=vehicleUuid(0x212),notifyId=vehicleUuid(0x213);
+  r.tx=nullptr;
+  NimBLERemoteCharacteristic* notify=nullptr;
+  for(auto* service:r.client->getServices(true)){
+    if(!(service->getUUID()==serviceId))continue;
+    failure=TxMissing;
+    for(auto* ch:service->getCharacteristics(true)){
+      if(ch->getUUID()==writeId)r.tx=ch;
+      if(ch->getUUID()==notifyId)notify=ch;
+    }
+    break;
+  }
+  if(!r.client->isConnected()){failure=Disconnected;return false;}
+  if(!r.tx||!r.tx->canWrite())return false;
+  failure=RxMissing;
+  if(!notify||(!notify->canIndicate()&&!notify->canNotify()))return false;
   const unsigned gen=++r.generation;
   r.overflow=false;
   failure=SubscribeFailed;
@@ -136,7 +173,8 @@ bool openConnection(State& failure){
 }
 void startSession(){
   Packet q;
-  if(!link->session.hello(q,bytes(pub))||!send(q)){fail(Error);return;}
+  if(!link->session.hello(q,bytes(pub))){fail(Error);return;}
+  if(!send(q)){fail(WriteFailed);return;}
   state=Verifying;link->phase=Radio::Hello;link->deadline=millis()+5500;
 }
 void handle(Bytes data){
@@ -163,6 +201,8 @@ void handle(Bytes data){
       saved.paired=1;
       if(!persist()){saved.paired=0;fail(Storage);return;}
     }
+    recent.remember(r.address,millis());
+    r.tryingRecent=false;
     pairing=false;state=Online;publish(value);r.next=millis()+3000;
   }
   r.phase=Radio::Connected;
@@ -213,6 +253,8 @@ bool schedule(const String& name,bool forget){
 }
 void command(const char* name,bool forget){
   disconnect();pairing=false;
+  recent=RecentPeer{};
+  if(link)link->tryingRecent=false;
   if(forget){
     demand=0;
     Preferences p;
@@ -273,31 +315,38 @@ void step(bool radio){
   Radio& r=*link;
   if(r.phase==Radio::Down){
     if(r.next&&!due(r.next))return;
+    bleError=0;
     if(!r.incoming)r.incoming=xStreamBufferCreate(1536,1);
     uint8_t hash[20];
     if(!r.incoming||mbedtls_sha1_ret(vin().p,17,hash)||
        (pub[0]!=4&&!Crypto::identity(saved.key,pub,false))){fail(Storage);return;}
-    char name[19]="S";
-    for(unsigned i=0;i<8;i++)snprintf(name+1+2*i,3,"%02x",hash[i]);
-    name[17]='C';
-    portENTER_CRITICAL(&lock);
-    std::memcpy(r.name,name,sizeof name);r.matched=false;r.scan=true;
-    portEXIT_CRITICAL(&lock);
-    const uint32_t scanMs=pairing?8000:4500;
-    if(!NimBLEDevice::getScan()->start(scanMs,false,true)){fail(ScanFailed);return;}
-    state=Searching;r.phase=Radio::Discovery;r.deadline=millis()+scanMs+500;return;
+    r.tryingRecent=!pairing&&paired&&recent.take(r.address,millis());
+    if(!r.tryingRecent){
+      char name[19]="S";
+      for(unsigned i=0;i<8;i++)snprintf(name+1+2*i,3,"%02x",hash[i]);
+      name[17]='C';
+      portENTER_CRITICAL(&lock);
+      std::memcpy(r.name,name,sizeof name);r.matched=false;r.scan=true;
+      portEXIT_CRITICAL(&lock);
+      const uint32_t scanMs=pairing?15000:4500;
+      if(!NimBLEDevice::getScan()->start(scanMs,false,true)){fail(ScanFailed);return;}
+      state=Searching;r.phase=Radio::Discovery;r.deadline=millis()+scanMs+500;return;
+    }
   }
   if(r.phase==Radio::Discovery){
     portENTER_CRITICAL(&lock);const bool found=r.matched;portEXIT_CRITICAL(&lock);
     if(!found){if(due(r.deadline))fail(Missing);return;}
     NimBLEDevice::getScan()->stop();r.scan=false;
+  }
+  if(r.phase==Radio::Discovery||r.phase==Radio::Down){
     state=Connecting;
     State failure;
     if(!openConnection(failure)){fail(failure);return;}
     if(!needsRadio()){fail(Busy);return;}
     if(pairing){
       Packet q;
-      if(!monitorPair(q,bytes(pub))||!send(q)){fail(Error);return;}
+      if(!monitorPair(q,bytes(pub))){fail(Error);return;}
+      if(!send(q)){fail(WriteFailed);return;}
       r.phase=Radio::Approval;state=Card;r.deadline=millis()+75000;
     }else startSession();
     return;
@@ -309,19 +358,22 @@ void step(bool radio){
     if(due(r.refresh)){startSession();return;}
     if(due(r.next)){
       Packet q;
-      if(!r.session.query(q,vin(),bytes(pub),millis())||!send(q)){fail(Error);return;}
+      if(!r.session.query(q,vin(),bytes(pub),millis())){fail(Error);return;}
+      if(!send(q)){fail(WriteFailed);return;}
       r.phase=Radio::Awaiting;r.deadline=millis()+6000;
     }
   }else if(due(r.deadline)){
     if(r.phase==Radio::Delay||r.phase==Radio::Approval)startSession();
-    else fail(Error);
+    else fail(r.phase==Radio::Hello?SessionTimeout:ReadTimeout);
   }
 }
-String stateJson(bool editable){
+String stateJson(bool editable,bool direct){
   String j="{\"state\":\""; j+=labels[state.load()];
   j+="\",\"configured\":";j+=known?"true":"false";
   j+=",\"paired\":";j+=paired?"true":"false";
   j+=",\"busy\":";j+=pending()?"true":"false";
+  j+=",\"ble_error\":";j+=bleError.load();
+  j+=",\"can_forget\":";j+=direct&&editable?"true":"false";
   j+=",\"editable\":";j+=editable?"true":"false";return j+"}";
 }
 void appendStatus(String& json,bool requestedByHome){
