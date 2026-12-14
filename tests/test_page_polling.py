@@ -7,12 +7,20 @@ class PagePollingTests(unittest.TestCase):
     def test_quality_report_distinguishes_page_and_device_and_omits_secrets(self):
         page=(ROOT/'web/index.html').read_text()
         source=page[page.index('const homeQuality='):page.index('function stopStatusLoop(')]
+        source+=page[page.index('function healthRows('):page.index('function healthCard(')]
         source+=page[page.index('function qualityRows('):page.index('function showQuality(')]
         subprocess.run(['node','-e',"const assert=require('node:assert/strict');"+source+r'''
 noteHomeRead(120);noteHomeRead(900);
 noteHomeRead(0,new TypeError());noteHomeRead(0,new DOMException('timeout','AbortError'));
 noteHomeRead(0,Error('bad response'));
+noteHomeLink({linked:true,boot_id:98765432});
+noteHomeLink({linked:false,boot_id:0});
+noteHomeLink({linked:true,boot_id:98765432});
+noteHomeLink({linked:true,boot_id:98765433});
 const pageOnly=Object.fromEntries(qualityRows(null,100000));
+assert(pageOnly['C3 有响应但主控离线'].startsWith('1 次'));
+assert(pageOnly['首页观察到主控重启'].startsWith('1 次'));
+assert(!JSON.stringify(pageOnly).includes('9876543'));
 assert.equal(pageOnly['成功 / 失败'],'2 / 3 次');
 assert.equal(pageOnly['超时 / 网络错误 / 响应异常'],'1 / 1 / 1');
 assert.equal(pageOnly['平均 / 最慢'],'510 / 900 ms');
@@ -30,6 +38,23 @@ assert.equal(rows['主控状态'],'在线');
 assert.equal(rows['最近断开原因码'],'202');
 assert(rows['Wi-Fi 断开（含主动切换）'].includes(new Date(98000).toLocaleTimeString()));
 assert(!/hidden|123456|undefined|NaN/.test(JSON.stringify(rows)));
+Object.assign(device,{max_loop_ms:23,loop_stalls:0,restarts:0,rp_restarts:1,rp_status_age_ms:630,
+  rp_decode_errors:0,rp_dropped:1,rp_uptime_ms:34202,heap_size:200*1024,free_heap:120*1024});
+let health=Object.fromEntries(healthRows(device,false));
+assert.equal(health['堆内存'],'80 / 200 KiB · 40%');
+assert.equal(health['累计重启'],'0 次');
+assert.equal(health['芯片温度'],'—');
+health=Object.fromEntries(healthRows(device,true));
+assert.equal(health['观测重启'],'1 次');
+assert.equal(health['堆内存'],'—');
+assert.equal(health['运行时长'],'00:00:34');
+device.rp_health={age_ms:5000,core0_ms:2,core1_ms:1,snapshot_ms:37,port_restarts:1,
+ service_enabled:true,execution:false,service_changes:3,service_matched:120,
+ service_proposed:69,service_queued:40,service_completed:39};
+const monitored=Object.fromEntries(qualityRows(device,100000));
+assert.equal(monitored['驱动入队 / 发送完成'],'40 / 39');
+assert(monitored['主控采样时间'].includes('已过期'));
+assert(!/hidden|123456|undefined|NaN/.test(JSON.stringify(monitored)));
 '''],check=True)
 
     def test_dashboard_delays_do_not_skip_ticks_or_extend_sample_lifetime(self):

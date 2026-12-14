@@ -47,6 +47,8 @@ static volatile uint32_t drops[3]{}, lastRx[3]{}, lastId[3]{};
 static volatile uint32_t epochs[3]{};
 static std::atomic<uint32_t> publishedEpoch[3]{};
 static uint32_t previousErrors[3]{}, testCounters[3]{}, lastTest[3]{};
+static uint32_t portRestarts=0,serviceQueued=0;
+static volatile uint32_t serviceCompleted=0;
 static volatile uint32_t totalRx[3]{}, totalTx[3]{};
 static uint32_t totalErrors[3]{};
 static volatile bool seen[3]{};
@@ -57,7 +59,10 @@ static bool benchEnabled() { return !gpio_get(board::benchEnable); }
 
 static void callback(can2040* bus, uint32_t event, can2040_msg* raw) {
   const uint8_t index = uint8_t(bus - buses);
-  if (event == CAN2040_NOTIFY_TX) { ++totalTx[index]; outstanding[index]=false;return; }
+  if (event == CAN2040_NOTIFY_TX) {
+    if (raw && raw->id==0x331 && raw->dlc==6) ++serviceCompleted;
+    ++totalTx[index]; outstanding[index]=false;return;
+  }
   if (event == CAN2040_NOTIFY_ERROR) { ++drops[index]; return; }
   if (event != CAN2040_NOTIFY_RX) return;
   ++totalRx[index];
@@ -86,6 +91,7 @@ static void restart(uint8_t b, Mode mode, uint32_t bitrate, bool initialized) {
       (mode == Mode::Bench && (silentPolicy || !benchEnabled())))
     mode = Mode::Silent;
   if (initialized) {
+    ++portRestarts;
     can2040_stats stats; can2040_get_statistics(&buses[b], &stats);
     totalErrors[b] += stats.parse_error - previousErrors[b];
     can2040_stop(&buses[b]);
@@ -199,6 +205,7 @@ static void serviceBusiness(uint32_t now){
     const uint32_t irq=save_and_disable_interrupts();
     if(can2040_transmit(&buses[b],&message)!=0){restore_interrupts(irq);continue;}
     outstandingKind[b]=intent.kind;outstandingToken[b]=intent.token;outstanding[b]=true;outstandingDeadline[b]=intent.kind==0?intent.deadline:now+80u;restore_interrupts(irq);
+    if(f.id==0x331)++serviceQueued;
     finishPending(intent,true);
   }
 }
@@ -243,9 +250,11 @@ void core1Main() {
   irq_set_exclusive_handler(PIO2_IRQ_0, irq2);
   for (const auto irq : irqNumbers) irq_set_priority(irq, 0x40);
   startBuses();
-  uint32_t snapshotAt = nowMs();
+  uint32_t snapshotAt = nowMs(), previous = snapshotAt, maxGap = 0;
   while (true) {
     const uint32_t now = nowMs();
+    if(now-previous>maxGap)maxGap=now-previous;
+    previous=now;
     // Removing the physical jumper flushes pending transmissions and restores
     // real silent mode even if C3/USB disconnected or no command arrives.
     enforceBenchJumper();
@@ -268,6 +277,10 @@ void core1Main() {
         out.lastRxAgeMs = seen[b] ? uint32_t(now - lastRx[b]) : kUnknownAge;
         out.lastId = lastId[b]; out.epoch = epochs[b];
       }
+      snapshot.maxGap=maxGap;
+      snapshot.restarts=portRestarts;
+      snapshot.serviceQueued=serviceQueued;
+      snapshot.serviceCompleted=serviceCompleted;
       snapshots.push(snapshot);
     }
     tight_loop_contents();

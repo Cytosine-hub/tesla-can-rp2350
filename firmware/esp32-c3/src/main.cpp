@@ -8,6 +8,7 @@
 #include "dashboard_server.hpp"
 #include "dashboard_power.hpp"
 #include "connection_quality.hpp"
+#include "board_monitor.hpp"
 #include <Preferences.h>
 #include "esp_ota_ops.h"
 #include "esp_task_wdt.h"
@@ -35,6 +36,7 @@ static HardwareSerial bridge(1);
 static DashboardServer server(80);
 static StationQuality stationQuality;
 static StatusQuality statusQuality;
+static BoardMonitor monitor;
 static Decoder decoder;
 static Status latest;
 static FeatureSnapshot featureState;
@@ -102,7 +104,10 @@ static void receive() {
         }
         const uint32_t now=millis();
         if(statusSeen)statusQuality.observe(now,statusAt,kStaleMs);
+        monitor.observe(decoded.bootId);
         latest = decoded; statusSeen = true; statusAt = now;statusQuality.received();
+      } else if(packet.type==PacketType::SystemState&&packet.size>=2&&packet.payload[1]==4){
+        if(statusSeen)monitor.sample(packet,latest,millis());
       } else if(packet.type==PacketType::AdvancedSnapshot){
         AdvancedState decoded;if(readAdvancedSnapshot(packet,decoded)&&advancedReplies.accept(packet.sequence,millis())){advancedState=decoded;advancedSeen=true;advancedAt=millis();}
       } else if(packet.type==PacketType::BusinessSnapshot){
@@ -385,10 +390,9 @@ static void systemHttp(bool mutation,bool journal=false,bool bootCapture=false){
   if(mutation)for(int n=0;n<server.args();++n)ok=ok&&(server.argName(n)=="op"||server.argName(n)=="argument");
   SystemCommand checked;ok=ok&&readSystemCommand(systemCommandPacket(c,0),checked);for(int n=0;n<server.args();++n)for(int k=0;k<n;++k)if(server.argName(n)==server.argName(k))ok=false;
   if(!ok){server.send(400,"application/json","{\"error\":\"invalid_system_command\"}");return;}if(!linked()){server.send(503,"application/json","{\"error\":\"rp2350_offline\"}");return;}
-  // The dashboard only needs a one-time mode read. Keep the standard ACK
-  // timeout for every write, maintenance operation and diagnostics request.
-  const bool home=!mutation&&!journal&&server.header("X-Dashboard-Screen")=="home";
-  if(!transactSystem(c,home?100:kSettingsAckMs)){server.send(504,"application/json","{\"error\":\"rp2350_timeout\"}");return;}
+  // A lagging RP must not monopolise HTTP for the full write timeout.
+  // Only short, read-only system queries use this budget.
+  if(!transactSystem(c,!mutation&&!journal?100:kSettingsAckMs)){server.send(504,"application/json","{\"error\":\"rp2350_timeout\"}");return;}
   if(bridgeReply.code==ResultCode::StorageError){server.send(500,"application/json","{\"error\":\"settings_save_failed\"}");return;}if(bridgeReply.code!=ResultCode::Ok){server.send(409,"application/json","{\"error\":\"system_conditions_not_met\"}");return;}server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",systemJson());
 }
 struct StationSettings {
@@ -476,12 +480,14 @@ static void managementRoutes(){
   server.on("/api/wifi/scan",HTTP_GET,[]{stationScanHttp(false);});
   server.on("/api/wifi/scan",HTTP_POST,[]{stationScanHttp(true);});
   server.on("/api/system/c3",HTTP_GET,[]{
+    receive();
     // Read allocator statistics only on the diagnostics endpoint.
     const auto free=ESP.getFreeHeap();
     const auto minimum=ESP.getMinFreeHeap();
     const auto largest=ESP.getMaxAllocHeap();
-    String json;json.reserve(960);
+    String json;json.reserve(1800);
     json="{\"supported\":true,\"free_heap\":";json+=free;
+    monitor.append(json,latest,statusAt,statusSeen);
     json+=",\"min_free_heap\":";json+=minimum;
     json+=",\"largest_free_block\":";json+=largest;
     json+=",\"ble_radio\":";json+=nav_worker::radioActive()?"true":"false";
@@ -772,6 +778,7 @@ void setup() {
   Serial.begin(115200);
   bridgeBoot=esp_random();if(!bridgeBoot)bridgeBoot=1;
   setupTrial();
+  monitor.begin();
   bridge.setRxBufferSize(8192);bridge.setTxBufferSize(512);
   bridge.begin(921600, SERIAL_8N1, PORT_C3_UART_RX, PORT_C3_UART_TX);
   ssid = kInitialHotspotName;
@@ -819,6 +826,7 @@ void loop() {
   // Credentials remain discoverable when the USB console is opened after boot.
   if (apReady && Serial && !consoleConnected) printConnectionInfo();
   consoleConnected = bool(Serial);
+  monitor.loop(millis(),networkMaintenanceActive());
   serviceUpdate();
   receive();
   route_ble::suspend(networkMaintenanceActive()||(route_ble::pending()&&!navParked()));

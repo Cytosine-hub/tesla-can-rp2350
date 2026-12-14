@@ -24,6 +24,17 @@ int main(){
   assert(!p.requestPedal(3,c));
   auto stale=c;stale.now=2000;assert(!p.requestPedal(1,stale));
   f=frame(0x331,1);f.dlc=6;f.data[0]=0xc0;d=p.evaluate(f,c);assert(d.frame.data[0]==0xdb&&d.changed==featureBit(Feature::ServiceSettings));
+  // Compare all first-byte variants with the pinned upstream fixture.
+  const auto matched=p.serviceMatched(),proposed=p.serviceProposed();
+  for(unsigned n=0;n<256;++n){
+    for(unsigned i=0;i<6;++i)f.data[i]=uint8_t(n+i);
+    d=p.evaluate(f,c);
+    const auto expected=uint8_t((n&0xc0u)|0x1bu);
+    if(n==expected){assert(!d.valid());continue;}
+    assert(d.valid()&&d.frame.data[0]==expected);
+    for(unsigned i=1;i<6;++i)assert(d.frame.data[i]==f.data[i]);
+  }
+  assert(p.serviceMatched()-matched==4&&p.serviceProposed()-proposed==252);
   f=frame(0x3fd,1);f.data[7]=0x80;d=p.evaluate(f,c);assert(d.changed==featureBit(Feature::FsdSettings)&&d.frame.data[5]==0x40);
   c.apState=5;assert(!p.evaluate(f,c).valid());c.apState=2;f.data[0]=1;assert(!p.evaluate(f,c).valid());
   o.config=featureDefaultsForVehicle(VEHICLE_MODEL_YL);o.config.preview=featureBit(Feature::ServiceSettings);assert(p.configure(o));

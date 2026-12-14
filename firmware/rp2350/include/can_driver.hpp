@@ -12,7 +12,10 @@ struct Request {
   Control control=Control::Normal;
 };
 struct Reply { uint16_t sequence = 0; uint8_t source = 0; tesla_port::ResultCode code{}; Control control=Control::Normal; tesla_port::Command command{}; };
-struct Snapshot { uint32_t atMs = 0; bool benchJumper = false; tesla_port::BusStatus buses[3]{}; };
+struct Snapshot {
+  uint32_t maxGap=0, restarts=0, serviceQueued=0, serviceCompleted=0;
+  uint32_t atMs = 0; bool benchJumper = false; tesla_port::BusStatus buses[3]{};
+};
 bool enqueue(const Request& request);
 bool popReply(Reply& reply);
 bool popFrame(uint8_t bus, tesla_port::CanFrame& frame);

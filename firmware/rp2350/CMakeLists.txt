@@ -26,7 +26,7 @@ target_compile_options(tesla_can_rp2350 PRIVATE -Wall -Wextra -Werror -O2)
 target_compile_options(tesla_can_rp2350 PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fstack-usage>)
 target_compile_definitions(tesla_can_rp2350 PRIVATE PICO_MALLOC_PANIC=0 PICO_USE_OPTIMISTIC_SBRK=0)
 target_compile_definitions(tesla_can_rp2350 PRIVATE PICO_FLASH_ASSUME_CORE1_SAFE=1 PICO_STACK_SIZE=0x1000 PICO_CORE1_STACK_SIZE=0x1000)
-target_link_libraries(tesla_can_rp2350 PRIVATE can2040 pico_stdlib pico_multicore pico_unique_id pico_rand pico_sha256 pico_flash hardware_flash hardware_uart hardware_clocks hardware_watchdog tinyusb_device tinyusb_board)
+target_link_libraries(tesla_can_rp2350 PRIVATE can2040 pico_stdlib pico_multicore pico_unique_id pico_rand pico_sha256 pico_flash hardware_flash hardware_uart hardware_adc hardware_clocks hardware_watchdog tinyusb_device tinyusb_board)
 # Entire runtime executes from RAM. OTA flash calls occur only after core1 halt.
 pico_set_binary_type(tesla_can_rp2350 copy_to_ram)
 

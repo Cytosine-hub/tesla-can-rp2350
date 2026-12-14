@@ -23,7 +23,7 @@ const setText=(id,text)=>{$(id).textContent=text;};
 const updateControls=()=>{};
 const controls=()=>silentControls();
 const poll=async()=>{};
-let fresh=true,current={boot_id:123},busy=false,firmwareTransfer=false;
+let statusFailures=0,fresh=true,current={boot_id:123},busy=false,firmwareTransfer=false;
 let systemState=null,maintenanceBusy=false,fail=false,calls=[];
 let state={supported:true,boot_id:123,silent_supported:true,vehicle_test_supported:true,
            silent:true,hold:false,execution:false,free_heap:1000,journal_count:0,journal_total:0,
@@ -54,6 +54,11 @@ async function readJson(url,fields=null){
   renderSystem({...state,vehicle_test_supported:false});assert.equal($('silent-lock').disabled,true);assert.equal($('output-state').hidden,false);
   renderSystem({...state,boot_id:122});assert.equal($('silent-lock').disabled,true);
   fresh=false;renderSystem(state);assert.equal($('silent-lock').disabled,true);
+  statusFailures=2;renderSystem(state);
+  assert.match($('device-system-state').textContent,/主控状态未知/);
+  statusFailures=0;current.linked=false;renderSystem(state);
+  assert.match($('device-system-state').textContent,/主控状态超时/);
+  current.linked=true;
   fresh=true;renderSystem({...state,hold:true});assert.equal($('silent-lock').disabled,true);
   renderSystem(state);fail=true;$('silent-lock').checked=false;$('silent-lock').onchange({target:$('silent-lock')});
   await new Promise(setImmediate);

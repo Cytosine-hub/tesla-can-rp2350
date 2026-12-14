@@ -250,6 +250,17 @@ footer { margin: 12px 4px 0; color: var(--muted); font-size: .73rem; }
 .wifi-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .wifi-actions button, #wifi-add, #wifi-scan { padding: 7px 13px; min-height: 36px; font-size: .78rem; }
 
+#boards { display:grid; gap:10px; font-variant-numeric:tabular-nums; }
+#boards section { background:var(--card); border-radius:var(--radius); padding:15px 17px 12px; }
+#boards h3 { display:flex; justify-content:space-between; align-items:center; margin:0; font-size:1rem; }
+.health-stats { display:grid; grid-template-columns:1.3fr 1fr 1fr; margin:15px 0 9px; }
+.health-stats div+div { border-left:1px solid var(--line); text-align:center; }
+.health-stats span { color:var(--muted); font-size:.75rem; }
+.health-stats strong { display:block; font-size:clamp(.92rem,4vw,1.08rem); }
+#boards .detail-stat { padding:3px 0; }
+#boards .detail-note { border-top:1px solid var(--line); margin:8px 0 0; padding:9px 0 0; font-size:.76rem; }
+.health-bar { height:5px; border-radius:4px; background:var(--line); overflow:hidden; margin:3px 0 9px; }
+.health-bar div { height:100%; background:var(--accent); }
 #nav-setup, #quality { margin-top: 12px; }
 #nav-setup summary, #quality summary { font-weight: 600; padding: 15px 16px; }
 #quality h3 { border-top:1px solid var(--line); margin:0; padding:14px 17px 5px; font-size:.88rem; }
@@ -479,6 +490,10 @@ html.instrument {
 </div>
 <div class="screen" data-screen="devices" hidden>
   <div class="screen-heading"><h1>设备</h1></div>
+  <div id="boards">
+    <section id="health-c3" aria-label="ESP32-C3 运行状态"></section>
+    <section id="health-rp" aria-label="RP2350 运行状态"></section>
+  </div>
   <h2 class="detail-title">C3 管理热点</h2>
   <section class="detail-card">
     <form id="hotspot-form" class="detail-form" method="post">
@@ -984,11 +999,21 @@ function homeStatus(state) {
  homeSync={boot:state.boot_id,pending,round:[...pending],attempts:0,after:0};
 }
 // Status polling stays independent of slower diagnostics and configuration reads.
-let statusReading=false,statusController=null,polling=false,pollController=null;
+let statusReading=false,statusController=null,polling=false,pollController=null,qualityController=null;
 let statusExpiry=null,statusFailures=0,statusDue=0,statusSentAt=0;
 let statusTimer=null,statusCycle=0;
 // Page-local status timings. No history buffer, credentials or vehicle data.
-const homeQuality={ok:0,slow:0,total:0,max:0,timeout:0,network:0,invalid:0,expired:0,extra:0,last:''};
+const homeQuality={ok:0,slow:0,total:0,max:0,timeout:0,network:0,invalid:0,expired:0,extra:0,rpOffline:0,lastRp:'',boot:0,reboots:0,lastReboot:'',last:''};
+function noteHomeLink(state){
+ if(!state.linked){
+  ++homeQuality.rpOffline;homeQuality.lastRp=new Date().toLocaleTimeString();return;
+ }
+ if(!Number.isInteger(state.boot_id)||!state.boot_id)return;
+ if(homeQuality.boot&&homeQuality.boot!==state.boot_id){
+  ++homeQuality.reboots;homeQuality.lastReboot=new Date().toLocaleTimeString();
+ }
+ homeQuality.boot=state.boot_id;
+}
 function noteHomeRead(ms,error=null){
  if(error){
   const kind=error.name==='AbortError'?'timeout':error.name==='TypeError'?'network':'invalid';
@@ -1078,7 +1103,10 @@ function readStatus(signal,home){
     if(done)return;
     if(typeof state?.linked!=='boolean'||!Array.isArray(state.buses))throw Error('状态无效');
     const elapsed=performance.now()-sent;
-    if(home)noteHomeRead(elapsed);
+    if(home){
+     noteHomeRead(elapsed);
+     noteHomeLink(state);
+    }
     finish(null,{state,elapsed});
    }catch(error){
     if(done)return;
@@ -1180,11 +1208,11 @@ function refreshVisiblePage() {
  if(activeScreen==='wireless'||(activeScreen!=='home'&&!networkGuideChecked)||!$('network-guide').hidden)void refreshWiFi();
  if(activeScreen==='devices'){
   void refreshHotspot();
-  if($('quality').open)void refreshQuality();
+  void refreshQuality();
  }
 }
 function pageVisibilityChanged() {
- stopStatusLoop();pollController?.abort();
+ stopStatusLoop();pollController?.abort();qualityController?.abort();
  resetHomeSync();
  clearTimeout(statusExpiry);statusExpiry=null;statusFailures=0;
  if(document.hidden) {
@@ -1222,7 +1250,7 @@ async function readJson(url,fields=null,timeout=3000){
   if(url==='/api/navigation')options.headers['X-Dashboard-Screen']='devices';
  }
  const r=await fetch(url,options);const v=await r.json();if(!r.ok||v.error)throw Error(apiError(v.error)||'操作失败');return v;}
-function renderSystem(v){systemState=v;const ready=v.supported&&fresh&&!firmwareTransfer&&v.boot_id===current?.boot_id;document.querySelectorAll('[data-rp-system]').forEach(e=>e.disabled=!ready||maintenanceBusy);$('journal-download').disabled=!ready||maintenanceBusy||v.journal||!v.journal_count;setText('system-state',(current?.simulation||v.simulation)?'模拟器 · 不发送 CAN 报文':!v.supported?'当前连接下无法读取主控维护状态。':(v.hold?'CAN 已停机':'CAN 运行中')+' · '+(v.execution?'业务发送已启用':'仅预览 / 业务输出关闭')+' · 空闲内存 '+v.free_heap+' B · 错误记录 '+v.journal_count+' / 累计 '+v.journal_total+' · TX '+v.can_tx.join('/')+' · RX '+v.can_rx.join('/'));setText('device-system-state',!ready?'主控未连接':v.hold?'CAN 已停机 · 功能已暂停':'CAN 运行中');silentControls();updateControls();}
+function renderSystem(v){systemState=v;const ready=v.supported&&fresh&&!firmwareTransfer&&v.boot_id===current?.boot_id;document.querySelectorAll('[data-rp-system]').forEach(e=>e.disabled=!ready||maintenanceBusy);$('journal-download').disabled=!ready||maintenanceBusy||v.journal||!v.journal_count;setText('system-state',(current?.simulation||v.simulation)?'模拟器 · 不发送 CAN 报文':!v.supported?'当前连接下无法读取主控维护状态。':(v.hold?'CAN 已停机':'CAN 运行中')+' · '+(v.execution?'业务发送已启用':'仅预览 / 业务输出关闭')+' · 空闲内存 '+v.free_heap+' B · 错误记录 '+v.journal_count+' / 累计 '+v.journal_total+' · TX '+v.can_tx.join('/')+' · RX '+v.can_rx.join('/'));setText('device-system-state',!ready?(statusFailures?'C3 通信异常 · 主控状态未知':current?.linked===false?'主控状态超时':'暂未取得主控维护状态'):v.hold?'CAN 已停机 · 功能已暂停':'CAN 运行中');silentControls();updateControls();}
 async function systemRead(){try{renderSystem(await readJson('/api/system/rp'));}catch(_){renderSystem({supported:false});}}
 async function systemCommand(op,argument=0){if(busy||maintenanceBusy||firmwareTransfer)return;maintenanceBusy=true;controls();try{renderSystem(await readJson('/api/system/rp',{op,argument}));$('device-message').textContent=$('message').textContent=$('system-message').textContent='主控已确认维护操作。';await poll();}catch(e){systemState=null;$('device-message').textContent=$('message').textContent=$('system-message').textContent=e.message;silentControls();}finally{maintenanceBusy=false;await systemRead();controls();}}
 $('silent-lock').onchange=event=>{const enabled=event.target.checked;silentControls();systemCommand(14,Number(enabled));};
@@ -1351,7 +1379,75 @@ function updateHotspotControls() {
 }
 // Read C3 counters only on demand. Build the report from an allowlist
 // instead of copying an API response or the contents of the device page.
-let qualityReading=false;
+let qualityReading=false,qualitySample=null,qualityAt=0,qualityOnline=false;
+function healthRows(v,rp){
+ const h=rp?v?.rp_health:v;
+ const uptime=rp?v?.rp_uptime_ms:v?.uptime_ms;
+ const boots=rp?v?.rp_restarts:v?.restarts;
+ const duration=ms=>[Math.floor(ms/3600000),Math.floor(ms/60000)%60,Math.floor(ms/1000)%60].map(n=>String(n).padStart(2,'0')).join(':');
+ const memory=[h?.heap_size,h?.free_heap].every(Number.isFinite)&&h.heap_size>0&&h.free_heap<=h.heap_size;
+ const used=memory?h.heap_size-h.free_heap:0;
+ const percent=memory?Math.round(used*100/h.heap_size):null;
+ const reset=rp?['上电或其他','看门狗或软件复位','看门狗超时']:
+  ['未知','上电','外部复位','软件重启','程序异常','中断看门狗','任务看门狗','看门狗','深睡唤醒','欠压','外部总线'];
+ return [
+  ['运行时长',Number.isFinite(uptime)?duration(uptime):'—'],
+  [rp?'观测重启':'累计重启',Number.isFinite(boots)?boots+' 次':'—'],
+  ['芯片温度',Number.isFinite(h?.temp_c)?h.temp_c.toFixed(1)+' °C':'—'],
+  ['堆内存',memory?Math.round(used/1024)+' / '+Math.round(h.heap_size/1024)+' KiB · '+percent+'%':'—',percent],
+  ['主频',Number.isFinite(h?.mhz)?h.mhz+' MHz':'—'],
+  ['最近复位',reset[h?.reset_reason]||'—'],
+  [rp?'最长循环间隔 · 核 0 / 1':'最长循环间隔',Number.isFinite(h?.core0_ms)?h.core0_ms+' / '+h.core1_ms+' ms':Number.isFinite(h?.max_loop_ms)?h.max_loop_ms+' ms':'—'],
+  rp?['CAN 核快照延迟',Number.isFinite(h?.snapshot_ms)?h.snapshot_ms+' ms':'—']:
+     ['最低可用堆',Number.isFinite(h?.min_free_heap)?Math.round(h.min_free_heap/1024)+' KiB':'—']
+ ];
+}
+function healthCard(id,title){
+ const section=$(id),heading=document.createElement('h3'),badge=document.createElement('span');
+ badge.className='badge';badge.textContent='正在读取';heading.append(title,badge);section.append(heading);
+ const grid=document.createElement('div');grid.className='health-stats';section.append(grid);
+ const rows=healthRows(null,id==='health-rp').map(([label],i)=>{
+  const row=document.createElement('div'),key=document.createElement('span'),value=document.createElement('strong');
+  key.textContent=label;value.textContent='—';row.append(key,value);
+  if(i<3)grid.append(row);
+  else{row.className='detail-stat';section.append(row);}
+  return value;
+ });
+ const bar=document.createElement('div'),fill=document.createElement('div');
+ bar.className='health-bar';bar.append(fill);rows[3].parentElement.after(bar);
+ const note=document.createElement('p');note.className='detail-note';section.append(note);
+ return (v,state,tone,detail)=>{
+  badge.textContent=state;badge.style.color='var(--'+tone+')';
+  const values=healthRows(v,id==='health-rp');
+  rows.forEach((node,i)=>{node.textContent=values[i][1];});
+  bar.hidden=values[3][2]===null;fill.style.width=(values[3][2]||0)+'%';
+  note.textContent=detail;
+ };
+}
+let drawC3,drawRp;
+function prepareBoards(){
+ if(drawC3)return;
+ drawC3=healthCard('health-c3','ESP32-C3');
+ drawRp=healthCard('health-rp','RP2350');
+}
+function showBoards(message){
+ const v=qualitySample,h=v?.rp_health;
+ const stamp=age=>new Date(qualityAt-age).toLocaleTimeString();
+ const last=v?'上次读取 '+stamp(0)+' · ':'';
+ if(!qualityOnline){
+  drawC3(v,'读取失败','bad',message);
+  drawRp(v,'状态未知','muted',last+'暂时无法通过 C3 核实主控状态。');
+  return;
+ }
+ const stale=h&&h.age_ms>4500;
+ const late=h&&(!Number.isFinite(h.snapshot_ms)||h.snapshot_ms>500);
+ const state=!v.rp_linked?'通信中断':stale?'采样过期':late?'CAN 核延迟':h?'在线':'等待采样';
+ drawC3(v,v.simulation?'模拟数据':'在线','good','更新于 '+stamp(0)+' · '+(v.loop_stalls||0)+' 次循环间隔达到 500 ms');
+ const detail=!v.rp_linked?'C3 未收到新状态，重启原因待核实。':!h?'等待主控监测数据，旧版主控需升级。':
+  stale?'仅显示上次监测数据。':'CAN 端口重新初始化 '+h.port_restarts+' 次';
+ drawRp(v,v.simulation&&state==='在线'?'模拟数据':state,state==='在线'?'good':'warn',(h?'采样于 '+stamp(h.age_ms)+' · ':'')+detail);
+}
+
 function qualityRows(v,now){
  const q=homeQuality,failed=q.network+q.timeout+q.invalid;
  const rows=[
@@ -1362,7 +1458,9 @@ function qualityRows(v,now){
   ['耗时 ≥ 500 ms',q.slow+' 次'],
   ['慢请求期间补发',q.extra+' 次'],
   ['读数过期',q.expired+' 次'],
-  ['最近失败',q.last||'无']
+  ['最近失败',q.last||'无'],
+  ['C3 有响应但主控离线',q.rpOffline+' 次'+(q.lastRp?' · 最近 '+q.lastRp:'')],
+  ['首页观察到主控重启',q.boot?q.reboots+' 次'+(q.lastReboot?' · 最近 '+q.lastReboot:''):'尚无有效样本']
  ];
  if(!v)return rows;
  const when=(n,t)=>n?n+' 次 · 最近约 '+new Date(now-((v.uptime_ms-t)>>>0)).toLocaleTimeString():'0 次';
@@ -1385,14 +1483,34 @@ function qualityRows(v,now){
   ['最长状态间隔',v.rp_max_gap_ms+' ms'],
   ['串口解码错误',v.uart_errors+' 次']
  );
- if(v.wifi_disconnects)rows.splice(12,0,['最近断开原因码',String(v.wifi_last_reason)]);
+ if(Number.isFinite(v.max_loop_ms)){
+  rows.push(['C3 · MCU 与内存'],...healthRows(v,false),
+   ['主循环间隔 ≥ 500 ms',when(v.loop_stalls,v.last_stall_ms)],
+   ['RP2350 · 最近采样'],...healthRows(v,true));
+  if(v.counts_pending)rows.push(['重启计数','等待保存']);
+  if(Number.isFinite(v.rp_status_age_ms))rows.push(
+   ['采样时主控状态年龄',v.rp_status_age_ms+' ms'],
+   ['主控解码错误（含 USB）',v.rp_decode_errors+' 次'],
+   ['CAN 丢弃与错误通知',v.rp_dropped+' 次']);
+  if(Number.isFinite(v.rp_change_seen_ms))rows.push(['C3 发现主控启动标识变化',new Date(now-((v.uptime_ms-v.rp_change_seen_ms)>>>0)).toLocaleTimeString()]);
+  const h=v.rp_health;
+  if(h)rows.push(
+   ['主控采样时间',new Date(now-h.age_ms).toLocaleTimeString()+(!v.rp_linked||h.age_ms>4500?' · 已过期':'')],
+   ['CAN 端口重新初始化',h.port_restarts+' 次'],
+   ['服务恢复 · 主控本次开机'],
+   ['配置 / 业务输出', (h.service_enabled?'开':'关')+' / '+(h.execution?'开':'关')],
+   ['配置开关变化',h.service_changes+' 次'],
+   ['原值已符合 / 生成方案',h.service_matched+' / '+h.service_proposed],
+   ['驱动入队 / 发送完成',h.service_queued+' / '+h.service_completed]);
+ }
+ if(v.wifi_disconnects)rows.splice(rows.findIndex(row=>row[0]==='连接外部 Wi-Fi')+1,0,['最近断开原因码',String(v.wifi_last_reason)]);
  return rows;
 }
 function showQuality(v,note){
  const now=Date.now(),box=$('quality-values');
  const report=['连接质量诊断 · '+new Date(now).toLocaleString(),note];
  box.replaceChildren();
- for(const [label,value] of qualityRows(v,now)){
+ for(const [label,value] of qualityRows(v,v?qualityAt:now)){
   if(value===undefined){
    const title=document.createElement('h3');title.textContent=label;box.append(title);
    report.push('',label);continue;
@@ -1404,25 +1522,40 @@ function showQuality(v,note){
  setText('quality-note',note);
  $('quality-report').value=report.join('\n');
 }
-async function refreshQuality(){
- if(qualityReading || activeScreen!=='devices' || document.hidden || !$('quality').open)return;
+async function refreshQuality(manual=false){
+ if(qualityReading || activeScreen!=='devices' || document.hidden || (manual&&!$('quality').open))return;
+ prepareBoards();
+ if(maintenanceBusy || firmwareTransfer || busy)return;
+ if(!manual && qualityOnline && Date.now()-qualityAt<3000)return;
+ const controller=qualityController=new AbortController();
  qualityReading=true;
- $('quality-copy').disabled=$('quality-refresh').disabled=true;
- $('quality-report').hidden=true;setText('quality-copy-note','');
- showQuality(null,'正在读取 C3 记录…');
- try{
-  if(maintenanceBusy || firmwareTransfer){showQuality(null,'设备维护中，暂时仅显示本页记录。');return;}
-  const v=await readJson('/api/system/c3');
-  if(!Number.isFinite(v?.rp_status_timeouts)){
-   showQuality(null,'当前连接不提供 C3 诊断，仅显示本页记录。');return;
-  }
-  showQuality(v,'更新于 '+new Date().toLocaleTimeString()+'。可对照最近失败与设备异常时间，切换页面不会清空首页记录。');
- }catch(_){
-  showQuality(null,'暂时读不到 C3，仍可复制本页记录。恢复连接后请刷新诊断。');
- }finally{
-  qualityReading=false;
-  $('quality-copy').disabled=$('quality-refresh').disabled=false;
+ const opened=$('quality').open;
+ if(manual){
+  $('quality-refresh').disabled=true;
+  $('quality-report').hidden=true;setText('quality-copy-note','');
  }
+ if(opened&&!qualitySample)showQuality(null,'正在读取 C3 记录…');
+ let note='';
+ try{
+  const v=await pollRead('/api/system/c3',controller.signal,2000);
+  if(controller.signal.aborted)return;
+  if(!Number.isFinite(v.dashboard_reads)||!Number.isFinite(v.uptime_ms)){
+   note='当前连接不提供 C3 监测。';qualityOnline=false;
+  }else{
+   qualitySample=v;qualityAt=Date.now();qualityOnline=true;
+   note=(v.simulation?'模拟数据 · ':'')+'更新于 '+new Date(qualityAt).toLocaleTimeString()+'。对照首页失败时间和下方板端记录。';
+  }
+ }catch(_){
+  if(controller.signal.aborted)return;
+  qualityOnline=false;
+  note='暂时读不到 C3。'+(qualitySample?'保留 '+new Date(qualityAt).toLocaleTimeString()+' 的板端记录。':'仅显示本页记录。');
+ }finally{
+  qualityReading=false;qualityController=null;
+  $('quality-refresh').disabled=false;
+ }
+ if(document.hidden||activeScreen!=='devices')return;
+ showBoards(note);
+ if($('quality').open&&$('quality-report').hidden)showQuality(qualitySample,note);
 }
 $('quality').ontoggle=refreshQuality;
 $('quality-refresh').onclick=refreshQuality;
@@ -2425,7 +2558,7 @@ function navigateFromHash() {
  if(targetScreen.startsWith('feature-') && !screens.has(targetScreen))mountFeaturePage(targetScreen);
  const active=screens.has(targetScreen)?targetScreen:'home';
  stopStatusLoop();
- pollController?.abort();
+ pollController?.abort();qualityController?.abort();
  if(active==='home' || activeScreen==='home'){
   resetHomeSync();
   renderSystem({supported:false});
@@ -2486,8 +2619,9 @@ controls();
 // navigateFromHash schedules the initial refresh. Stagger configuration
 // reads so the two periodic timers do not hit the C3 at the same instant.
 setTimeout(()=>setInterval(poll,2000),250);
+setInterval(()=>{if(activeScreen==='devices')void refreshQuality();},4000);
 document.addEventListener('visibilitychange',pageVisibilityChanged);
-window.addEventListener('pagehide',()=>{stopStatusLoop();pollController?.abort();});
+window.addEventListener('pagehide',()=>{stopStatusLoop();pollController?.abort();qualityController?.abort();});
 window.addEventListener('pageshow',event=>{if(event.persisted)pageVisibilityChanged();});
 setInterval(()=>{if((activeScreen==='wireless'||!networkGuideChecked||!$('network-guide').hidden)&&!document.hidden)void refreshWiFi();},3000);
 </script>

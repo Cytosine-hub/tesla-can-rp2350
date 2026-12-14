@@ -52,6 +52,25 @@ class Simulator:
         out.update(simulation=True, linked=True, status_age_ms=0, ssid='本机模拟器', version=VERSION, c3_link_errors=0)
         return out
 
+    def board_health(self):
+        # Only the offline simulator supplies illustrative monitoring values.
+        with self.lock:
+            elapsed=int((time.monotonic()-self.start)*1000)
+            return dict(simulation=True, uptime_ms=elapsed, mhz=160, temp_c=43.2, reset_reason=1,
+                        restarts=0, max_loop_ms=19, loop_stalls=0, heap_size=256000,
+                        free_heap=154624, min_free_heap=139264, wifi_disconnects=0,
+                        dashboard_reads=0, dashboard_reused=0, dashboard_write_failures=0,
+                        http_longest_ms=12, http_slow_500ms=0, http_incomplete_headers=0,
+                        http_asset_failures=0, uart_errors=0, rp_linked=True, rp_restarts=0,
+                        rp_uptime_ms=elapsed, rp_status_age_ms=0, rp_status_timeouts=0,
+                        rp_max_gap_ms=502, rp_dropped=0, rp_decode_errors=0,
+                        rp_health=dict(age_ms=0, heap_size=286720, free_heap=262144, mhz=150,
+                                       reset_reason=0, temp_c=39.1, core0_ms=3, core1_ms=1,
+                                       snapshot_ms=35, port_restarts=0, service_changes=0,
+                                       execution=not self.silent_test, service_matched=0,
+                                       service_enabled=bool(self.business_state['settings']['preview_mask']&(1<<19)),
+                                       service_proposed=0, service_queued=0, service_completed=0))
+
     def samples(self):
         with self.lock:
             if self.state['capture']:
@@ -400,6 +419,8 @@ def create_server(backend, port=8080, navigation=None):
                         return self.respond(403, dict(error='local_only'))
                     state['navigation'] = navigation.snapshot()
                 self.respond(200, state)
+            elif path == '/api/system/c3':
+                self.respond(200, backend.board_health() if isinstance(backend, Simulator) else dict(supported=False))
             elif path == '/api/update' and isinstance(backend, Simulator):
                 stamp = int((ROOT / 'VERSION').stat().st_mtime)
                 self.respond(200, dict(supported=False, c3_version=VERSION, rp_version=VERSION,

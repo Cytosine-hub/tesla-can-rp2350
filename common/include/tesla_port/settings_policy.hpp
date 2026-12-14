@@ -15,6 +15,8 @@ constexpr uint32_t kSettingsPolicyMask=featureBit(Feature::PedalMap)|
     featureBit(Feature::ApDriveProfile)|featureBit(Feature::ServiceSettings)|featureBit(Feature::FsdSettings);
 class SettingsPolicyComposer {
  public:
+  uint32_t serviceMatched()const{return serviceMatched_;}
+  uint32_t serviceProposed()const{return serviceProposed_;}
   bool configure(const SettingsPolicyOptions& options) {
     if(!featureConfigurationValid(options.config)||options.config.requested||
        (options.config.preview&~kSettingsPolicyMask)||!apDriveRegenRawSelectablePure(options.apRegen))return false;
@@ -57,8 +59,14 @@ class SettingsPolicyComposer {
       }
       if(out.changed){data[6]=uint8_t((data[6]&15u)|(((data[6]>>4)+1u)&15u)<<4);data[7]=teslaAdditiveChecksumPure(0x334,data);}
     }
-    if(selected(Feature::ServiceSettings)&&logical==chassisBus&&source.id==0x331&&source.dlc==6&&
-       (data[0]&0x3fu)!=0x1bu){data[0]=uint8_t((data[0]&0xc0u)|0x1bu);out.changed|=featureBit(Feature::ServiceSettings);}
+    if(selected(Feature::ServiceSettings)&&logical==chassisBus&&source.id==0x331&&source.dlc==6){
+      if((data[0]&0x3fu)==0x1bu)++serviceMatched_;
+      else{
+        ++serviceProposed_;
+        data[0]=uint8_t((data[0]&0xc0u)|0x1bu);
+        out.changed|=featureBit(Feature::ServiceSettings);
+      }
+    }
     if(selected(Feature::FsdSettings)&&logical==chassisBus&&source.id==0x3fd&&source.dlc==8&&
        (data[0]&7)==0&&(data[7]&0x80)&&(!options_.fsdSuspendAp||manual(context))){
       const uint8_t target=uint8_t((data[5]&0xbfu)|(options_.fsdValue?0x40u:0u));
@@ -71,6 +79,7 @@ class SettingsPolicyComposer {
   bool selected(Feature f)const{return (options_.config.preview&featureBit(f))!=0;}
   static bool fresh(const FramePolicyContext& c){return c.apValid&&uint32_t(c.now-c.apAt)<=kStaleMs;}
   static bool manual(const FramePolicyContext& c){return fresh(c)&&!c.summonPriority&&dasStateManualPure(true,c.apState);}
+  uint32_t serviceMatched_=0,serviceProposed_=0;
   SettingsPolicyOptions options_{};
   PedalMapSessionPure pedal_=pedalMapSessionInitialPure();
   uint32_t epochs_[3]{},stockAt_=0;uint8_t stockRaw_=0xff;int gear_=-1;bool stockSeen_=false;

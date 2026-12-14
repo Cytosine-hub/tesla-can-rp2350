@@ -103,7 +103,7 @@ int main() {
   s.profile = Profile::YL399;
   s.business[BusinessField::Vehicle] = VEHICLE_MODEL_3_HIGHLAND;
   s.business[BusinessField::Turn] = 1;
-  s.business[BusinessField::PreviewMask] = featureBit(Feature::AutoBlinker);
+  s.business[BusinessField::PreviewMask] = featureBit(Feature::AutoBlinker)|featureBit(Feature::ServiceSettings);
   s.advanced[AdvancedField::ManualBlinker] = 1;
   assert(console::save(s));
   auto restored = reboot();
@@ -112,7 +112,7 @@ int main() {
   assert(restored.profile == Profile::YL399 && restored.capture && restored.journal);
   assert(restored.logger && restored.loggerMask == 5 && restored.research && restored.researchBus == 2);
   assert(restored.researchMode == 3 && restored.researchPre == 3500 && restored.researchPost == 6000);
-  assert(restored.businessConfigured && restored.business[BusinessField::PreviewMask] != 0);
+  assert(restored.businessConfigured && restored.business[BusinessField::PreviewMask] == s.business[BusinessField::PreviewMask]);
   assert(restored.advanced[AdvancedField::ManualBlinker] == 1);
 
   // Older records migrate the decoder only, preserving driving settings.

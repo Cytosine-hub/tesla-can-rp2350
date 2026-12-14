@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "bridge_reply.hpp"
+#include "tesla_port/board_health.hpp"
 #include "snapshot_poll.hpp"
 #include <cassert>
 using namespace tesla_port;
@@ -87,4 +88,31 @@ static void responses(){
   reply.accept(resultPacket(7,ResultCode::StorageError));
   assert(reply.finish()&&reply.code==ResultCode::StorageError&&!reply.received);
 }
-int main(){snapshotDemand();responses();}
+static void monitoring(){
+  BootCounts counts;
+  assert(!counts.observe(0)&&counts.observe(7)&&counts.rp==0);
+  assert(!counts.observe(7)&&counts.rp==0);
+  const auto saved=counts;
+  counts=saved; // C3 resumed with RP still running
+  assert(!counts.observe(7)&&counts.observe(13)&&counts.rp==1);
+  BoardHealth h,read;
+  h.boot=13;h.uptime=400;h.heapSize=240000;h.freeHeap=170000;h.mhz=150;
+  h.service=true;h.execution=false;h.temperature=-20;h.changes=3;h.completed=140;
+  auto packet=healthPacket(h,42);
+  uint8_t wire[kWireCapacity];const auto n=encodePacket(packet,wire,sizeof wire);
+  Decoder decoder;Packet decoded;
+  assert(n>0&&n<=76);
+  for(size_t i=0;i<n;++i)assert(decoder.feed(wire[i],decoded)==(i+1==n));
+  assert(readHealth(decoded,13,400,read)&&read.temperature==-20&&read.completed==140);
+  assert(read.service&&!read.execution&&read.changes==3&&read.freeHeap==170000);
+  assert(!readHealth(decoded,14,400,read)&&!readHealth(decoded,13,401,read));
+  assert(!systemResponseValid(decoded));
+  BridgeReply reply;reply.begin(42,13,PacketType::SystemState);
+  reply.accept(decoded);reply.accept(resultPacket(42,ResultCode::Ok));
+  assert(reply.pending()&&!reply.received);
+  decoded.payload[3]=4;assert(!readHealth(decoded,13,400,read));
+  decoded.payload[3]=1;decoded.size=63;assert(!readHealth(decoded,13,400,read));
+  h.freeHeap=h.heapSize+1;assert(!readHealth(healthPacket(h,1),13,400,read));
+  assert(read.freeHeap==170000);
+}
+int main(){snapshotDemand();responses();monitoring();}

@@ -96,7 +96,30 @@ static void readOnlyGear() {
   auto s=configured();s[F::BusA]=1;s[F::BusB]=0;assert(r.configure(s,2020));
   f.bus=0;f.timestampMs=2030;r.observe(f,2030);assert(r.currentGear(2030)==3);
 }
+static void serviceMonitoring(){
+  static_assert(uint8_t(Feature::ServiceSettings)==19);
+  BusinessRuntime r;
+  const auto on=configured(featureBit(Feature::ServiceSettings));
+  assert(r.configure(on,10));
+  r.startServiceMonitoring();
+  assert(r.configure(on,11)&&r.serviceChanges()==0);
+  auto input=frame(0x331);input.dlc=6;
+  r.observe(input,100);
+  assert(r.serviceProposed()==1&&r.serviceMatched()==0&&!r.execution());
+  // A frame already matching the target is observed but not re-emitted.
+  input.data[0]=0xdb;
+  r.observe(input,101);r.observe(input,201);
+  input.bus=0;r.observe(input,102);
+  assert(r.serviceProposed()==1&&r.serviceMatched()==1);
+  r.invalidate(210);r.synchronizeExecution(true,false,215);
+  assert(r.serviceEnabled()&&r.serviceChanges()==0);
+  assert(r.configure(configured(),220)&&!r.serviceEnabled()&&r.serviceChanges()==1);
+  input.bus=1;input.timestampMs=230;r.observe(input,230);
+  assert(r.serviceMatched()==1&&r.serviceProposed()==1);
+  assert(r.configure(on,250)&&r.serviceChanges()==2);
+}
 int main(int argc,char** argv){
+  serviceMonitoring();
   if(argc==2&&std::strcmp(argv[1],"--business-golden")==0){auto s=fixture();uint8_t wire[kWireCapacity];size_t n=encodePacket(businessSnapshotPacket(s,123),wire,sizeof(wire));for(size_t i=0;i<n;++i)std::printf("%02x",wire[i]);std::puts("");return 0;}
   wire();configRanges();composedAndOff();epochAndIndependentPolicies();actions();readOnlyGear();std::puts("Business configuration, wire, unified composition, OFF cleanup and epoch tests passed");
 }

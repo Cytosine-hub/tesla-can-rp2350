@@ -4,6 +4,9 @@
 #include "pico/unique_id.h"
 #include "pico/rand.h"
 #include "hardware/uart.h"
+#include "hardware/adc.h"
+#include "hardware/clocks.h"
+#include "tesla_port/board_health.hpp"
 #include "tusb.h"
 #include "board_config.hpp"
 #include "can_driver.hpp"
@@ -108,10 +111,36 @@ static ResultCode applyAction(uint8_t action) {
   return action == 22 ? saveBusinessSettings() : ResultCode::Ok;
 }
 static void syncExecution(){features.business().synchronizeExecution(driver::silentLocked(),driver::held(),nowMs());}
+extern char __StackLimit, __end__;
+static uint32_t freeHeap(){
+  const auto memory=mallinfo();
+  return uint32_t(uintptr_t(&__StackLimit)-uintptr_t(sbrk(0)))+uint32_t(memory.fordblks);
+}
+static BoardHealth health;
+static uint32_t core1At=0;
+static void publishHealth(){
+  // Sample only on core0. Do not compete with ACKs, status, or OTA traffic.
+  if(ota::active()||outputs[0].available()<kWireCapacity+512)return;
+  health.boot=status.bootId;
+  health.uptime=status.uptimeMs;
+  health.heapSize=uint32_t(uintptr_t(&__StackLimit)-uintptr_t(&__end__));
+  health.freeHeap=freeHeap();
+  health.snapshotAge=core1At?health.uptime-core1At:UINT32_MAX;
+  const auto& runtime=features.business();
+  health.service=runtime.serviceEnabled();
+  health.execution=runtime.execution();
+  health.changes=runtime.serviceChanges();
+  health.matched=runtime.serviceMatched();
+  health.proposed=runtime.serviceProposed();
+  // RP2350 datasheet §12.4.6. Nominal 3.3 V reference, uncalibrated.
+  const float volts=adc_read()*(3.3f/4096);
+  const float temp=27.0f-(volts-0.706f)/0.001721f;
+  health.temperature=temp>=-50 && temp<=150?int16_t(temp*10):INT16_MIN;
+  outputs[0].enqueue(healthPacket(health,sequences[0]++));
+}
 static Packet systemSnapshot(uint16_t sequence){syncExecution();SystemState s;s.boot=status.bootId;s.uptime=nowMs();s.ota=ota::active();s.hold=driver::held();s.silent=driver::silentLocked();s.execution=features.business().execution()&&!s.silent;s.logger=loggerActive;s.mask=loggerMask;s.loggerSession=loggerSession;s.loggerSeen=loggerSeen;s.loggerQueued=loggerQueued;s.loggerDropped=loggerDropped;s.journal=journal.enabled();s.journalCount=journal.count();s.journalTotal=journal.total();
-  const auto memory=mallinfo();extern char __StackLimit;
   std::memcpy(s.tx,board::canTx,3);std::memcpy(s.rx,board::canRx,3);s.bridgeTx=board::bridgeTx;s.bridgeRx=board::bridgeRx;s.bench=board::benchEnable;
-  s.freeHeap=uint32_t(&__StackLimit-static_cast<char*>(sbrk(0)))+uint32_t(memory.fordblks);return systemStatePacket(s,sequence);
+  s.freeHeap=freeHeap();return systemStatePacket(s,sequence);
 }
 static void captureProposal(void*,const CanFrame& f,uint32_t now,uint8_t kind){research.proposalKind(f,now,kind);}
 static bool captureAction(void*,uint8_t action,uint32_t now){return research.action(action,now);}
@@ -303,13 +332,23 @@ int main() {
   bootCapture.stage(2,nowMs());bridgeActualBaud = uart_init(uart1, board::bridgeBaud); uart_set_hw_flow(uart1, false, false);
   uart_set_format(uart1, 8, 1, UART_PARITY_NONE);
   gpio_set_function(board::bridgeTx, GPIO_FUNC_UART); gpio_set_function(board::bridgeRx, GPIO_FUNC_UART);
-  tusb_init();bootCapture.stage(1,nowMs());ota::bootHealth();restoreSettings();multicore_launch_core1(driver::core1Main);
-  uint32_t lastStatus = nowMs();
+  health.reset=watchdog_enable_caused_reboot()?2:watchdog_caused_reboot()?1:0;
+  health.mhz=clock_get_hz(clk_sys)/1000000;
+  adc_init();adc_set_temp_sensor_enabled(true);adc_select_input(ADC_TEMPERATURE_CHANNEL_NUM);
+  tusb_init();bootCapture.stage(1,nowMs());ota::bootHealth();restoreSettings();
+  features.business().startServiceMonitoring();
+  multicore_launch_core1(driver::core1Main);
+  uint32_t lastStatus = nowMs(),previousLoop = lastStatus,lastHealth = lastStatus-2000;
   while (true) {
     tud_task(); pumpLinks();
     driver::Snapshot snapshot;
     while (driver::popSnapshot(snapshot)) {
       const uint32_t receivedAt=nowMs();
+      core1At=snapshot.atMs;
+      health.core1Gap=snapshot.maxGap;
+      health.portRestarts=snapshot.restarts;
+      health.queued=snapshot.serviceQueued;
+      health.completed=snapshot.serviceCompleted;
       bootCapture.stage(3,receivedAt);
       bool changed=false;
       status.benchJumper = snapshot.benchJumper;
@@ -357,9 +396,17 @@ int main() {
       }
     }
     const uint32_t now = nowMs();
+    if(now-previousLoop>health.core0Gap)health.core0Gap=now-previousLoop;
+    previousLoop=now;
     if(rebootAt&&int32_t(now-rebootAt)>=0)watchdog_reboot(0,0,0);
     features.service(now);research.service(now);ota::service(now);
-    if (uint32_t(now - lastStatus) >= 500) { lastStatus = now; sendStatus(0); sendStatus(1); }
+    if (uint32_t(now - lastStatus) >= 500) {
+      lastStatus = now;
+      sendStatus(0);
+      // Use the UART status timestamp before the USB sample updates it.
+      if(now-lastHealth>=2000){lastHealth=now;publishHealth();}
+      sendStatus(1);
+    }
     tight_loop_contents();
   }
 }

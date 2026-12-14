@@ -92,11 +92,17 @@ int main(){
   const uint32_t ids[]={0x3fd,0x249,0x339,0x3fd,0x370,0x3c2,0x229,0x399,0x3e9,0x082,0x293,0x334};
   for(uint8_t bus=0;bus<3;++bus)for(uint8_t kind=0;kind<12;++kind){
     auto f=businessFrame();f.bus=bus;f.epoch=driver::epochs[bus];f.id=ids[kind];f.dlc=f.id==0x249?4:8;
+    if(kind==11&&bus==1){f.id=0x331;f.dlc=6;}
     assert(driver::submitBusiness(f,100+kind,1,kind,at+80));
     const auto before=transmits;driver::serviceBusiness(at);assert(transmits==before+1);
-    driver::BusinessReply result;assert(driver::popBusinessReply(result)&&result.accepted);complete(bus);
+    driver::BusinessReply result;assert(driver::popBusinessReply(result)&&result.accepted);
+    if(f.id==0x331){
+      assert(driver::serviceQueued==1&&driver::serviceCompleted==0);
+      can2040_msg msg{};msg.id=f.id;msg.dlc=f.dlc;
+      driver::callback(&driver::buses[bus],CAN2040_NOTIFY_TX,&msg);
+    }else complete(bus);
   }
-  assert(transmits==36);
+  assert(transmits==36&&driver::serviceQueued==1&&driver::serviceCompleted==1);
   assert(command(Operation::SendTest,0,0)==ResultCode::JumperRequired); // synthetic traffic stays Bench-only
 
   auto stale=businessFrame();

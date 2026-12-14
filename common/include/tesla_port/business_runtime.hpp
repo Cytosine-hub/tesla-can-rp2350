@@ -28,6 +28,11 @@ class BusinessRuntime {
   void bindExecution(DeferredSink::Submit submit,DeferredSink::Barrier barrier,void* owner,DeferredSink::Revoke revoke=nullptr){sink_.bind(submit,barrier,owner,revoke);}
   void execution(bool enabled,uint32_t now){sink_.enable(enabled);invalidate(now);}
   bool execution()const{return sink_.enabled();}
+  bool serviceEnabled()const{return selected(Feature::ServiceSettings);}
+  uint32_t serviceChanges()const{return serviceChanges_;}
+  uint32_t serviceMatched()const{return settings_.serviceMatched();}
+  uint32_t serviceProposed()const{return settings_.serviceProposed();}
+  void startServiceMonitoring(){monitorService_=true;}
   // The global test switch controls every existing module through one sink.
   // Enabling/disabling it invalidates proposals and waits for fresh inputs.
   void synchronizeExecution(bool silent,bool held,uint32_t now){
@@ -72,6 +77,7 @@ class BusinessRuntime {
       blinker_.configure(config(featureBit(Feature::AutoBlinker)),advanced_.settings[A::ManualBlinker],advanced_.settings[A::BlinkerTxMode],next[F::ConfirmFree])&&
       input_.configure(next.configuration(),advanced_.settings)&&auxiliary_.configure(next.configuration(),advanced_.settings);
     if(!ok){state_.settings.disarm();clearContext();return false;}
+    if(monitorService_&&serviceEnabled()!=bool(next[F::PreviewMask]&featureBit(Feature::ServiceSettings)))++serviceChanges_;
     state_.settings=next;if(!restoring)restoreEligible_=false;clearContext();advance();return true;
   }
   bool configureAdvanced(const AdvancedSettings& next,uint32_t now){if(!advancedSettingsValid(next))return false;const auto old=advanced_.settings;advanced_.settings=next;if(configure(state_.settings,now))return true;advanced_.settings=old;return false;}
@@ -265,6 +271,7 @@ class BusinessRuntime {
   void(*proposalObserver_)(void*,const CanFrame&,uint32_t,uint8_t)=nullptr;void* proposalOwner_=nullptr;
   bool(*captureAction_)(void*,uint8_t,uint32_t)=nullptr;void* captureOwner_=nullptr;uint32_t manualToken_=0;bool doorPressed_=false;
   DeferredSink sink_;Telemetry telemetry_;
+  uint32_t serviceChanges_=0;bool monitorService_=false;
   bool restoreEligible_=true;
   AdvancedState advanced_{};BlinkerPreview blinker_{};InputPreview input_{};AuxiliaryPreview auxiliary_{};
   BusinessState state_{};AutoBlinkerPreview auto_{};FramePolicyComposer frame_{};SettingsPolicyComposer settings_{};
