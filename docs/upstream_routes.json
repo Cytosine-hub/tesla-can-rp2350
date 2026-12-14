@@ -58,7 +58,7 @@
       "method": "HTTP_POST",
       "handler": "httpResetNvsPreserveS3xyBle",
       "status": "implemented",
-      "port": "C3 /api/system/c3 op2：清配置保留BLE身份/映射/名称"
+      "port": "C3 /api/system/c3 op2：清配置保留导航配对"
     },
     {
       "path": "/api/system/reboot",
@@ -373,21 +373,21 @@
       "method": "HTTP_GET",
       "handler": "httpFeatureStatus",
       "status": "implemented",
-      "port": "Business+Advanced 所有闭集开关，C3蓝牙独立授权；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+      "port": "Business+Advanced 功能开关；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
     },
     {
       "path": "/api/features/lab",
       "method": "HTTP_POST",
       "handler": "httpFeatureLab",
       "status": "implemented",
-      "port": "Business+Advanced 所有闭集开关，C3蓝牙独立授权；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+      "port": "Business+Advanced 功能开关；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
     },
     {
       "path": "/api/features/preheat",
       "method": "HTTP_POST",
       "handler": "httpFeaturePreheat",
       "status": "implemented",
-      "port": "Business+Advanced 所有闭集开关，C3蓝牙独立授权；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+      "port": "Business+Advanced 功能开关；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
     },
     {
       "path": "/api/preheat/stats",
@@ -408,21 +408,21 @@
       "method": "HTTP_POST",
       "handler": "httpFeatureDoorCancel",
       "status": "implemented",
-      "port": "Business+Advanced 所有闭集开关，C3蓝牙独立授权；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+      "port": "Business+Advanced 功能开关；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
     },
     {
       "path": "/api/features/ap-drive-profile",
       "method": "HTTP_POST",
       "handler": "httpFeatureApDriveProfile",
       "status": "implemented",
-      "port": "Business+Advanced 所有闭集开关，C3蓝牙独立授权；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+      "port": "Business+Advanced 功能开关；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
     },
     {
       "path": "/api/features/s3xy",
       "method": "HTTP_POST",
       "handler": "httpFeatureS3xy",
       "status": "implemented",
-      "port": "Business+Advanced 所有闭集开关，C3蓝牙独立授权；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+      "port": "Business+Advanced 功能开关；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
     },
     {
       "path": "/api/das/stats",
@@ -743,120 +743,120 @@
       "path": "/api/s3xy/stats",
       "method": "HTTP_GET",
       "handler": "httpS3xyStats",
-      "status": "implemented",
-      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+      "status": "retired",
+      "port": "C3 v0.3.5 移除 S3XY 按键支持，保留独立的车机导航蓝牙"
     },
     {
       "path": "/api/s3xy/bluetooth-enable",
       "method": "HTTP_POST",
       "handler": "httpS3xyBluetoothEnable",
-      "status": "implemented",
-      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+      "status": "retired",
+      "port": "C3 v0.3.5 移除 S3XY 按键支持，保留独立的车机导航蓝牙"
     },
     {
       "path": "/api/s3xy/bluetooth-disable",
       "method": "HTTP_POST",
       "handler": "httpS3xyBluetoothDisable",
-      "status": "implemented",
-      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+      "status": "retired",
+      "port": "C3 v0.3.5 移除 S3XY 按键支持，保留独立的车机导航蓝牙"
     },
     {
       "path": "/api/s3xy/reset-all",
       "method": "HTTP_POST",
       "handler": "httpS3xyResetAllBluetooth",
-      "status": "implemented",
-      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+      "status": "retired",
+      "port": "C3 v0.3.5 移除 S3XY 按键支持，保留独立的车机导航蓝牙"
     },
     {
       "path": "/api/s3xy/scan",
       "method": "HTTP_POST",
       "handler": "httpS3xyScan",
-      "status": "implemented",
-      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+      "status": "retired",
+      "port": "C3 v0.3.5 移除 S3XY 按键支持，保留独立的车机导航蓝牙"
     },
     {
       "path": "/api/s3xy/pair",
       "method": "HTTP_POST",
       "handler": "httpS3xyPair",
-      "status": "implemented",
-      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+      "status": "retired",
+      "port": "C3 v0.3.5 移除 S3XY 按键支持，保留独立的车机导航蓝牙"
     },
     {
       "path": "/api/s3xy/device/connect",
       "method": "HTTP_POST",
       "handler": "httpS3xyDeviceConnect",
-      "status": "implemented",
-      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+      "status": "retired",
+      "port": "C3 v0.3.5 移除 S3XY 按键支持，保留独立的车机导航蓝牙"
     },
     {
       "path": "/api/s3xy/device/disconnect",
       "method": "HTTP_POST",
       "handler": "httpS3xyDeviceDisconnect",
-      "status": "implemented",
-      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+      "status": "retired",
+      "port": "C3 v0.3.5 移除 S3XY 按键支持，保留独立的车机导航蓝牙"
     },
     {
       "path": "/api/s3xy/device/forget",
       "method": "HTTP_POST",
       "handler": "httpS3xyDeviceForget",
-      "status": "implemented",
-      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+      "status": "retired",
+      "port": "C3 v0.3.5 移除 S3XY 按键支持，保留独立的车机导航蓝牙"
     },
     {
       "path": "/api/s3xy/device/handshake",
       "method": "HTTP_POST",
       "handler": "httpS3xyDeviceHandshake",
-      "status": "implemented",
-      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+      "status": "retired",
+      "port": "C3 v0.3.5 移除 S3XY 按键支持，保留独立的车机导航蓝牙"
     },
     {
       "path": "/api/s3xy/device/rename",
       "method": "HTTP_POST",
       "handler": "httpS3xyDeviceRename",
-      "status": "implemented",
-      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+      "status": "retired",
+      "port": "C3 v0.3.5 移除 S3XY 按键支持，保留独立的车机导航蓝牙"
     },
     {
       "path": "/api/s3xy/device/action",
       "method": "HTTP_POST",
       "handler": "httpS3xyDeviceAction",
-      "status": "implemented",
-      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+      "status": "retired",
+      "port": "C3 v0.3.5 移除 S3XY 按键支持，保留独立的车机导航蓝牙"
     },
     {
       "path": "/api/s3xy/device/auto",
       "method": "HTTP_POST",
       "handler": "httpS3xyDeviceAuto",
-      "status": "implemented",
-      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+      "status": "retired",
+      "port": "C3 v0.3.5 移除 S3XY 按键支持，保留独立的车机导航蓝牙"
     },
     {
       "path": "/api/s3xy/auto-enable",
       "method": "HTTP_POST",
       "handler": "httpS3xyAutoEnable",
-      "status": "implemented",
-      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+      "status": "retired",
+      "port": "C3 v0.3.5 移除 S3XY 按键支持，保留独立的车机导航蓝牙"
     },
     {
       "path": "/api/s3xy/auto-disable",
       "method": "HTTP_POST",
       "handler": "httpS3xyAutoDisable",
-      "status": "implemented",
-      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+      "status": "retired",
+      "port": "C3 v0.3.5 移除 S3XY 按键支持，保留独立的车机导航蓝牙"
     },
     {
       "path": "/api/s3xy/clear",
       "method": "HTTP_POST",
       "handler": "httpS3xyClear",
-      "status": "implemented",
-      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+      "status": "retired",
+      "port": "C3 v0.3.5 移除 S3XY 按键支持，保留独立的车机导航蓝牙"
     },
     {
       "path": "/api/s3xy/log.csv",
       "method": "HTTP_GET",
       "handler": "httpS3xyLogCsv",
-      "status": "implemented",
-      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+      "status": "retired",
+      "port": "C3 v0.3.5 移除 S3XY 按键支持，保留独立的车机导航蓝牙"
     }
   ]
 }

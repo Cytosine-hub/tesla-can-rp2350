@@ -17,7 +17,7 @@
 #include "tesla_port/feature_snapshot.hpp"
 #include "tesla_port/business_model.hpp"
 #include "dashboard.hpp"
-#include "s3xy_ble.hpp"
+#include "nav_worker.hpp"
 #include "route_ble.hpp"
 #include "tesla_port/route_monitor.hpp"
 #include "snapshot_poll.hpp"
@@ -36,9 +36,7 @@ static Status latest;
 static FeatureSnapshot featureState;
 static FeatureReplyGate featureReplies;
 static FeatureReplyGate businessReplies;
-static bool bleEnabled=false,bleActionsEnabled=false,bleActionsSuspended=false;
-static uint32_t bridgeBoot=0,bleLastAt=0;
-static uint8_t bleLastAction=0,bleLastResult=255;
+static uint32_t bridgeBoot=0;
 static FeatureReplyGate advancedReplies;
 static AdvancedState advancedState;
 static AdvancedSettings savedAdvanced;
@@ -321,35 +319,6 @@ static bool localOrigin(){const String host=server.hostHeader();const bool addre
 static bool transactAction(const BusinessAction& action){
   return exchangePacket(businessActionPacket(action,uint16_t(++sequence)));
 }
-static bool buttonActionsReady() {
-  return s3xy::enabled() && linked() && businessSeen &&
-      uint32_t(millis()-businessAt)<=kStaleMs && businessState.settings[BusinessField::Vehicle];
-}
-static bool saveButtonControls(bool enabled, bool actions) {
-  Preferences p;
-  const uint8_t value = enabled | (actions << 1);
-  if (!p.begin("port-controls", false)) return false;
-  const bool ok = p.putUChar("buttons", value) == 1 && p.getUChar("buttons", 255) == value;
-  p.end();
-  if (ok) {
-    bleEnabled = enabled;
-    bleActionsEnabled = actions;
-  }
-  return ok;
-}
-static void serviceButtons(){
-  s3xy::Event event;unsigned budget=4;
-  while(budget--&&s3xy::pop(event)){
-    if(!event.action)continue;bleLastAt=millis();bleLastAction=event.action;bleLastResult=255;
-    if(bleActionsSuspended||!bleActionsEnabled||!buttonActionsReady()){bleLastResult=254;continue;}
-    BusinessAction action{latest.bootId,businessState.generation,bridgeBoot,event.gesture.session,event.gesture.token,
-      uint16_t(millis()-event.gesture.at),event.slot,uint8_t(event.gesture.gesture),event.action};
-    if(!businessActionValid(action)){bleLastResult=253;continue;}
-    bleLastResult=transactAction(action)?uint8_t(bridgeReply.code):252;
-    // Refresh before another gesture can use a generation changed by a toggle.
-    businessSeen=false;businessPoll.invalidate();
-  }
-}
 static bool transactResearch(const ResearchCommand& command){
   if(!exchangePacket(researchCommandPacket(command,uint16_t(++sequence)),PacketType::ResearchData))return false;
   const uint8_t kind=command.op==5?2:command.op==6?3:1;
@@ -383,10 +352,6 @@ static void researchHttp(uint8_t operation){
   if(bridgeReply.code!=ResultCode::Ok){server.send(409,"application/json","{\"error\":\"research_rejected_stop_before_export\"}");return;}
   server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",researchJson());
 }
-static String buttonsJson(){String j=s3xy::json();if(j.endsWith("}"))j.remove(j.length()-1);
-  j+=",\"actions_armed\":";j+=(!bleActionsSuspended&&bleActionsEnabled&&buttonActionsReady())?"true":"false";
-  j+=",\"actions_saved\":";j+=bleActionsEnabled?"true":"false";
-  j+=",\"action_supported\":"+String(kBusinessActionMask)+",\"last_action\":"+String(bleLastAction)+",\"last_result\":"+String(bleLastResult)+",\"last_action_ms\":"+String(bleLastAt)+",\"actuators\":0}";return j;}
 static bool transactSystem(const SystemCommand& command){
   if(!exchangePacket(systemCommandPacket(command,uint16_t(++sequence)),PacketType::SystemState))return false;
   const uint8_t kind=command.op==10?2:command.op==13?3:1;
@@ -479,6 +444,7 @@ static bool saveHotspotSettings(const String& name, const String& password) {
 }
 static void loadStationSettings();
 #include "wifi_networks.inc"
+// Keep the legacy namespaces only to erase old credentials on factory reset.
 static bool clearSettings(bool clearBle=false){const char* spaces[]={"port-business","port-advanced","port-wifi","tesla-port","port-controls","port-s3xy","port-nav"};for(auto name:spaces){if(!clearBle&&(!std::strcmp(name,"port-s3xy")||!std::strcmp(name,"port-nav")))continue;Preferences p;if(!p.begin(name,false))return false;const bool ok=p.clear();p.end();if(!ok)return false;}return true;}
 static void telemetryHttp(){uint32_t page=0;if(server.args()!=1||!parseNumber(server.arg("page"),page)||page>1){server.send(400,"application/json","{\"error\":\"invalid_page\"}");return;}
   if(!linked()){server.send(503,"application/json","{\"error\":\"rp2350_offline\"}");return;}
@@ -506,7 +472,7 @@ static void managementRoutes(){
     json="{\"supported\":true,\"free_heap\":";json+=free;
     json+=",\"min_free_heap\":";json+=minimum;
     json+=",\"largest_free_block\":";json+=largest;
-    json+=",\"ble_radio\":";json+=s3xy::radioActive()?"true":"false";
+    json+=",\"ble_radio\":";json+=nav_worker::radioActive()?"true":"false";
     json+=",\"ap_active\":";json+=(WiFi.getMode()&WIFI_AP)?"true":"false";
     json+=",\"http_deferred\":";json+=server.deferred;
     json+=",\"http_slow_500ms\":";json+=server.slow;
@@ -522,8 +488,8 @@ static void managementRoutes(){
   server.on("/api/system/c3",HTTP_POST,[]{if(!localOrigin()){server.send(403,"application/json","{\"error\":\"origin\"}");return;}uint32_t op=0;
     if(server.args()!=1||!parseNumber(server.arg("op"),op)||op<1||op>3){server.send(400,"application/json","{\"error\":\"invalid_reset\"}");return;}if(resetToken||c3RestartAt){server.send(409,"application/json","{\"error\":\"maintenance_busy\"}");return;}
     if(op>=2&&(!linked()||!transactSystem({1,0,latest.bootId})||bridgeReply.code!=ResultCode::Ok||!transactSystem({12,0,latest.bootId})||bridgeReply.code!=ResultCode::Ok)){server.send(409,"application/json","{\"error\":\"rp_reset_failed\"}");return;}
-    bleActionsSuspended=true;maintenanceError="";
-    if(op==3){s3xy::Request request;request.op=s3xy::Op::ResetAll;request.token=esp_random();if(!request.token)request.token=1;if(!s3xy::request(request)){server.send(409,"application/json","{\"error\":\"ble_worker_busy\"}");return;}resetToken=request.token;resetStarted=millis();}
+    maintenanceError="";
+    if(op==3){nav_worker::Request request;request.op=nav_worker::Op::FactoryReset;request.token=esp_random();if(!request.token)request.token=1;if(!nav_worker::request(request)){server.send(409,"application/json","{\"error\":\"ble_worker_busy\"}");return;}resetToken=request.token;resetStarted=millis();}
     else if(op==2){if(!clearSettings()){server.send(500,"application/json","{\"error\":\"settings_clear_failed\"}");return;}c3RestartAt=millis()+500;}
     else c3RestartAt=millis()+500;
     server.send(202,"application/json","{\"ok\":true,\"queued\":true}");
@@ -641,11 +607,11 @@ static void navHttp(){
        (!vin.length()&&!route_ble::configured())))){
       server.send(400,"application/json","{}");return;
     }
-    if(bleEnabled||route_ble::pending()||!route_ble::schedule(vin,forget)){
+    if(route_ble::pending()||!route_ble::schedule(vin,forget)){
       server.send(409,"application/json","{}");return;
     }
   }
-  server.send(server.method()==HTTP_POST?202:200,"application/json",route_ble::stateJson(navEditable(),bleEnabled));
+  server.send(server.method()==HTTP_POST?202:200,"application/json",route_ble::stateJson(navEditable()));
 }
 static void configureHttp() {
   const char* headers[] = {"Origin", "Content-Type", "Content-Length","X-Dashboard-Screen","X-Dashboard-Compact"};
@@ -685,40 +651,11 @@ static void configureHttp() {
     if(!localOrigin()){server.send(403,"application/json","{\"error\":\"origin\"}");return;}
     uint32_t action=0;if(server.args()!=1||!parseNumber(server.arg("action"),action)||action>=32||!(kBusinessActionMask&(1u<<action))){server.send(400,"application/json","{\"error\":\"invalid_action\"}");return;}
     if(!linked()||!businessSeen||uint32_t(millis()-businessAt)>kStaleMs){server.send(503,"application/json","{\"error\":\"business_offline\"}");return;}
-    const bool bleSaved=action!=22||!bleActionsEnabled||saveButtonControls(bleEnabled,false);
-    if(action==22&&!bleSaved)bleActionsSuspended=true;
     BusinessAction a{latest.bootId,businessState.generation,bridgeBoot,0x80000000u,++webActionToken,0,0,1,uint8_t(action)};
     if(!transactAction(a)){server.send(504,"application/json","{\"error\":\"rp2350_timeout\"}");return;}
     businessPoll.invalidate();advancedPoll.invalidate();
-    if(bridgeReply.code==ResultCode::StorageError||!bleSaved){server.send(500,"application/json","{\"error\":\"settings_save_failed\"}");return;}
+    if(bridgeReply.code==ResultCode::StorageError){server.send(500,"application/json","{\"error\":\"settings_save_failed\"}");return;}
     server.send(bridgeReply.code==ResultCode::Ok?200:409,"application/json",bridgeReply.code==ResultCode::Ok?"{\"ok\":true,\"execution_controlled_by_silent_test\":true}":"{\"error\":\"action_conditions_not_met\"}");
-  });
-  server.on("/api/buttons/log.csv",HTTP_GET,[]{server.sendHeader("Cache-Control","no-store");server.send(200,"text/csv",s3xy::logCsv());});
-  server.on("/api/buttons",HTTP_GET,[]{server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",buttonsJson());});
-  server.on("/api/buttons",HTTP_POST,[]{
-    if(!localOrigin()){server.send(403,"application/json","{\"error\":\"origin\"}");return;}
-    uint32_t op=0,slot=0,found=0,enabled=0;bool ok=parseNumber(server.arg("op"),op)&&op<=15;
-    const bool needsSlot=(op>=3&&op<=7)||op==10||op==11||op==13;
-    if(needsSlot)ok=ok&&parseNumber(server.arg("slot"),slot)&&slot<3;
-    if(op==3)ok=ok&&parseNumber(server.arg("found"),found)&&found<8;
-    if(op==11||op==12)ok=ok&&parseNumber(server.arg("enabled"),enabled)&&enabled<=1;
-    const int expected=op==3||op==10||op==11?3:op==7?5:needsSlot||op==12?2:1;
-    if(server.args()!=expected)ok=false;
-    for(int n=0;n<server.args();++n)for(int k=0;k<n;++k)if(server.argName(n)==server.argName(k))ok=false;
-    s3xy::Request request;request.op=op<=7?s3xy::Op(op):op==10?s3xy::Op::Rename:op==11?s3xy::Op::Auto:op==12?s3xy::Op::AutoMaster:op==13?s3xy::Op::Handshake:op==14?s3xy::Op::ResetAll:s3xy::Op::ClearLog;
-    request.slot=slot;request.found=found;request.enabled=enabled;
-    if(op==10){const String name=server.arg("name");ok=ok&&name.length()<sizeof(request.name)&&server.hasArg("name");if(ok)std::memcpy(request.name,name.c_str(),name.length()+1);ok=ok&&s3xyNameValid(request.name);}
-    if(op==7)for(unsigned n=0;n<3;++n){uint32_t value=0;ok=ok&&parseNumber(server.arg(n==0?"single":n==1?"double":"long"),value)&&value<=16&&(!value||(kBusinessActionMask&(1u<<value)));request.actions[n]=value;}
-    if(!ok){server.send(400,"application/json","{\"error\":\"invalid_button_request\"}");return;}
-    if(op==8&&(route_ble::configured()||!buttonActionsReady())){server.send(409,"application/json","{\"error\":\"business_not_ready\"}");return;}
-    if(op!=8&&op!=9&&!s3xy::request(request)){server.send(409,"application/json","{\"error\":\"worker_busy\"}");return;}
-    if((op==0||op==1||op==8||op==9||op==14)&&
-       !saveButtonControls(op==1||op==8||(op==9&&bleEnabled),op==8||(op==1&&bleActionsEnabled))){
-      if(op==9||op==14||op==0)bleActionsSuspended=true;
-      server.send(500,"application/json","{\"error\":\"settings_save_failed\"}");return;
-    }
-    if(op==0||op==1||op==8||op==9)bleActionsSuspended=false;
-    server.send(202,"application/json","{\"ok\":true,\"queued\":true}");
   });
   server.on("/api/business/schema",HTTP_GET,[]{sendSchema(business_schema_gz);});
   server.on("/api/business",HTTP_GET,[]{
@@ -781,15 +718,6 @@ void setup() {
   Serial.begin(115200);
   bridgeBoot=esp_random();if(!bridgeBoot)bridgeBoot=1;
   setupTrial();
-  {
-    Preferences p;
-    if(p.begin("port-controls",true)){
-      const uint8_t value=p.getUChar("buttons",0);
-      bleEnabled=value==1||value==3;
-      bleActionsEnabled=value==3;
-      p.end();
-    }
-  }
   bridge.setRxBufferSize(8192);bridge.setTxBufferSize(512);
   bridge.begin(921600, SERIAL_8N1, PORT_C3_UART_RX, PORT_C3_UART_TX);
   ssid = kInitialHotspotName;
@@ -817,8 +745,7 @@ void setup() {
   }
   apReady = true;
   if(stationEnabled && !hotspotPasswordRequired())connectStation(stationProfiles.preferred);
-  if(bleEnabled)(void)s3xy::request({s3xy::Op::On});
-  else route_ble::load();
+  route_ble::load();
   configureHttp();
   mdnsReady = MDNS.begin(kLocalHostname);
   if (mdnsReady) {
@@ -838,8 +765,6 @@ void loop() {
   route_ble::suspend(networkMaintenanceActive()||(route_ble::pending()&&(!linked()||latest.gear!=1)));
   if(apReady||stationEnabled)server.handleClient();
   receive();
-  const bool buttonsActive=bleEnabled&&s3xy::radioActive();
-  if(buttonsActive)serviceButtons();
   // Network state changes are measured in seconds. Keep the millisecond
   // loop free for UART, OTA and HTTP without slowing the status feed.
   static uint32_t lastNetworkCheck=0;
@@ -852,7 +777,7 @@ void loop() {
   if(linked()&&!uploadStarted){
     const bool migrating=!restoreConsidered&&(savedBusinessValid||savedAdvancedValid);
     pollSnapshot(featurePoll,Operation::GetFeaturePreview,false);
-    pollSnapshot(businessPoll,Operation::GetBusinessSnapshot,migrating||buttonsActive);
+    pollSnapshot(businessPoll,Operation::GetBusinessSnapshot,migrating);
     pollSnapshot(advancedPoll,Operation::GetAdvancedSnapshot,migrating);
   }
   if(businessSeen&&advancedSeen&&!restoreConsidered){
@@ -860,7 +785,7 @@ void loop() {
     if((savedBusinessValid||savedAdvancedValid)&&businessState.settings[BusinessField::Vehicle]==0&&businessState.settings[BusinessField::PreviewMask]==0)
       (void)transactAdvanced(savedAdvanced,true);
   }
-  if(resetToken){bool ok=false;if(s3xy::completed(resetToken,ok)){resetToken=0;if(ok&&clearSettings(true))c3RestartAt=millis()+500;else maintenanceError="factory_reset_failed";}else if(uint32_t(millis()-resetStarted)>20000){resetToken=0;maintenanceError="ble_reset_timeout";}}
+  if(resetToken){bool ok=false;if(nav_worker::completed(resetToken,ok)){resetToken=0;if(ok&&clearSettings(true))c3RestartAt=millis()+500;else maintenanceError="factory_reset_failed";}else if(uint32_t(millis()-resetStarted)>20000){resetToken=0;maintenanceError="ble_reset_timeout";}}
   if(c3RestartAt&&int32_t(millis()-c3RestartAt)>=0)ESP.restart();
   delay(1);
 }

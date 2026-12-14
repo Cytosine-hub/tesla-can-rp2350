@@ -430,7 +430,6 @@ def create_server(backend, port=8080, navigation=None):
                 except ValueError:self.respond(400,dict(error='invalid_research_query'))
             elif path == '/api/advanced': self.respond(200,backend.advanced())
             elif path == '/api/advanced/schema': self.respond(200,advanced_contract.SCHEMA)
-            elif path == '/api/buttons': self.respond(200,dict(supported=False,error='c3_only'))
             elif path == '/api/business': self.respond(200,backend.business())
             elif path == '/api/business/schema': self.respond(200,business_contract.schema())
             else: self.respond(404, dict(error='not_found'))

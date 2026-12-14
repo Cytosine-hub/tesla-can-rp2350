@@ -108,13 +108,16 @@ C3 v0.3.4 通过 `GET /api/status` 的 `X-Dashboard-Compact: 1` 请求头选择�
 | 144..231 | 22组累计决定数，每组u32 |
 | 232..253 | 22组原因u8：0关闭/1等待/2本代有预览/3车型不支持/4输入过期/5自动停止/6冲突 |
 
-支持掩码是全部22位去除 bit18（S3XY在C3管理），旧 actuators 字段恒0，不能推断无物理输出；真实输出看 SystemState.silent/execution。累计数从启动保留，最近决定随配置/epoch清零；最后一帧可能只是方向意图（id=0,dlc=0），不表示发送。每次输入可能产生多项提案，快照只保留最后一项与累计数，并非完整提案日志。
+支持掩码是全部22位去除 bit18（保留，C3 v0.3.5 已移除 S3XY），旧 actuators 字段恒0，不能推断无物理输出；真实输出看 SystemState.silent/execution。累计数从启动保留，最近决定随配置/epoch清零；最后一帧可能只是方向意图（id=0,dlc=0），不表示发送。每次输入可能产生多项提案，快照只保留最后一项与累计数，并非完整提案日志。
 
 类型8返回同sequence Result，成功后再返回类型7；op10同样先ACK再快照。C3 按需每秒查询，保留 1500 ms 新鲜度与 sequence 门控；Mac查询串行等待匹配快照，旧固件Invalid时禁用业务区。旧op9仍支持，但会把整套预览掩码设为自动打灯单项。
 
 `GET /api/business`返回JSON快照；`POST /api/business`恰一个表单字段 `settings`（192个十六进制字符）。Mac管理端还接受完整57字段JSON；C3只接受固定hex表单，Origin策略与原命令相同。RP2350 统一保存业务和高级参数（含开关），手机页面及 Mac USB 直连共用此配置。成功回执在保存完毕后发出。Result 7（StorageError）表示本次运行已应用、持久化未确认，HTTP 返回 500 与 `settings_save_failed`。
 
-## 受限按钮预览动作（BusinessAction）
+## 旧版按钮预览动作（BusinessAction）
+
+C3 v0.3.5 已移除蓝牙按键事件来源。手动操作仍沿用类型 9 的报文布局。以下蓝牙事件说明仅适用于旧版固件。
+
 
 类型9仅从C3 UART受理，固定28字节；USB同类包返回Invalid。byte0 schema=1；1/2/3为slot(0..2)/gesture(1..3)/action；4/8/12/16/20各u32为期望RP boot_id/config generation、C3 boot_id、BLE session、event token；24为age:u16≤500ms，26/27保留零。字段小端。
 
@@ -122,7 +125,7 @@ C3 v0.3.4 通过 `GET /api/status` 的 `X-Dashboard-Compact: 1` 请求头选择�
 
 这是有界重复过滤，不是认证或持久化防重放。C3按本地时钟计算age，RP不能独立证明跨设备通知时间。动作执行受当前静默测试开关、车型、时效和驱动门控约束。
 
-## C3蓝牙HTTP
+## 旧版 C3 按键 HTTP 接口（v0.3.5 已移除）
 
 `GET /api/buttons`返回真实worker/配对槽/扫描/手势/最后动作结果；Mac端返回`supported:false`。`POST /api/buttons`为严格表单：op0关闭/1开启/2扫描；op3配对需slot、found；op4连接/5断开/6移除需slot；op7保存映射需slot、single、double、long；op8授权预览动作/9撤销只含op。映射只接受0或支持的action号。worker请求202仅表示入队，实际结果以槽状态为准。配对请求必须选30秒内的扫描结果和空槽。
 
@@ -158,7 +161,7 @@ Research记录kind：0真实RX、1状态快照（含原source_ms）、2预览、
 
 C3: /api/advanced/schema、/api/advanced，/api/action，/api/research与/page、/segments，/api/system/rp、/journal?index、/boot?index，/api/telemetry?page，/api/wifi，/api/system/c3，/api/update[/arm,/rollback]。System/C3 op1重启，op2清设置保留BLE，op3异步清BLE/设置再重启；结果看GET /api/system/c3。
 
-BLE op10(slot/name)、11(slot/enabled)、12(enabled全局自动)、13(slot握手)、14清全部设备、15清日志；GET /api/buttons/log.csv导出有界日志。注册表schema2=188bytes兼容旧schema1=104bytes；C3 保存无线开关及动作授权。主控须在线且业务状态新鲜才接受按钮动作。蓝牙 HTTP 202 表示 worker 操作已入队。
+仅旧版按键接口支持 BLE op10(slot/name)、11(slot/enabled)、12(enabled全局自动)、13(slot握手)、14清全部设备、15清日志；GET /api/buttons/log.csv导出有界日志。注册表schema2=188bytes兼容旧schema1=104bytes；C3 保存无线开关及动作授权。主控须在线且业务状态新鲜才接受按钮动作。蓝牙 HTTP 202 表示 worker 操作已入队。
 
 `GET /api/wifi/ap` 返回当前热点名称和是否可编辑。`POST /api/wifi/ap` 从 C3 管理热点接收 `ssid` 和 `password` 两个表单字段。名称支持 1–32 字节 UTF-8，密码支持 8–63 位可打印 ASCII，传空密码沿用当前密码。名称和密码一并写入 C3 的 NVS，写入确认后返回 HTTP 202 并重启 C3。API 响应只提供热点名称和状态。
 

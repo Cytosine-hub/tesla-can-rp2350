@@ -7,7 +7,7 @@ bool load();
 bool configured();
 bool pending();
 bool schedule(const String& vin,bool forget);
-String stateJson(bool editable,bool buttons);
+String stateJson(bool editable);
 void appendStatus(String& status,bool requested);
 void suspend(bool value);
 // The serialized BLE worker owns scanning, crypto, key storage and GATT.

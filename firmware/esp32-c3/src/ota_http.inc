@@ -132,7 +132,7 @@ static void configureUpdates(){
       server.send(400,"application/json","{\"error\":\"invalid_target\"}");return;
     }
     if(c3Trial||uploadStarted||resetToken||c3RestartAt||!confirmRpHeld()){server.send(409,"application/json","{\"error\":\"hold_rp_before_update\"}");return;}
-    updateArmed=target;updateArmAt=millis();updateArmEpoch=epoch;bleActionsSuspended=true;(void)s3xy::request({s3xy::Op::Off});server.send(200,"application/json","{\"ok\":true,\"expires_seconds\":60}");
+    updateArmed=target;updateArmAt=millis();updateArmEpoch=epoch;route_ble::suspend(true);server.send(200,"application/json","{\"ok\":true,\"expires_seconds\":60}");
   });
   server.on("/api/update/rollback",HTTP_POST,[]{uint32_t target=0;if(!localOrigin()){server.send(403,"application/json","{\"error\":\"origin\"}");return;}
     if(server.args()!=1||!parseNumber(server.arg("target"),target)||target<1||target>2){server.send(400,"application/json","{\"error\":\"invalid_target\"}");return;}

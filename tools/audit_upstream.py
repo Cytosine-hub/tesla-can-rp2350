@@ -18,11 +18,11 @@ def destination(path,method):
     if path.startswith('/api/wifi/'):return 'implemented','C3 /api/wifi；STA启动关闭，AP保留，密码只写入不回显'
     if path.startswith('/api/ota/') or path=='/update':return 'replaced','C3 /api/update/arm、/api/update、/api/update/rollback；两板TPFW包，RP ROM A/B、C3备用应用分区'
     if path.startswith('/api/system/'):
-        names={'factory-reset':'C3 /api/system/c3 op3：清BLE后清设置并重启','reset-nvs-keep-ble':'C3 /api/system/c3 op2：清配置保留BLE身份/映射/名称','reboot':'/api/system/rp op3 和 /api/system/c3 op1 分板重启','reset-settings':'/api/system/rp op12 + C3 op2','stats':'/api/status、/api/system/rp、/api/system/c3','boot-capture.csv':'/api/system/boot 分页首次事件时间；RP阶段替代P4启动/硬启动任务','can-errors.json':'/api/system/journal；真实parse/drop/epoch差分，非TWAI寄存器/error-passive/bus-off等价','cana-tx.csv':'Research Timing 的驱动接受/拒绝及RX；无TWAI ISR级TX生命周期','canb-tx.csv':'Research Timing 的驱动接受/拒绝及RX；无TWAI ISR级TX生命周期','reset-stats':'/api/system/rp op6','reinit-can':'/api/system/rp op7；恢复真Silent'}
+        names={'factory-reset':'C3 /api/system/c3 op3：清BLE后清设置并重启','reset-nvs-keep-ble':'C3 /api/system/c3 op2：清配置保留导航配对','reboot':'/api/system/rp op3 和 /api/system/c3 op1 分板重启','reset-settings':'/api/system/rp op12 + C3 op2','stats':'/api/status、/api/system/rp、/api/system/c3','boot-capture.csv':'/api/system/boot 分页首次事件时间；RP阶段替代P4启动/硬启动任务','can-errors.json':'/api/system/journal；真实parse/drop/epoch差分，非TWAI寄存器/error-passive/bus-off等价','cana-tx.csv':'Research Timing 的驱动接受/拒绝及RX；无TWAI ISR级TX生命周期','canb-tx.csv':'Research Timing 的驱动接受/拒绝及RX；无TWAI ISR级TX生命周期','reset-stats':'/api/system/rp op6','reinit-can':'/api/system/rp op7；恢复真Silent'}
         key=path.rsplit('/',1)[-1]
         if key not in names:raise ValueError(path)
         return ('replaced' if key in ('boot-capture.csv','can-errors.json','cana-tx.csv','canb-tx.csv') else 'implemented'),names[key]
-    if path.startswith('/api/s3xy/'):return 'implemented','C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置'
+    if path.startswith('/api/s3xy/'):return 'retired','C3 v0.3.5 移除 S3XY 按键支持，保留独立的车机导航蓝牙'
     if path.startswith('/api/researchcapture/') or path.startswith('/api/drivermonitor/') or path.startswith('/api/r79/timing/'):
         return 'replaced','/api/research 6模式 + /page + /segments + CSV；RP固定容量512 PRE/2048归档，报告覆盖/截断；时序区分预览/驱动接受，非ISR TX完成'
     if path.startswith('/api/lab/driver-window/'):return 'implemented','Advanced Window + /api/action 18；YL 两帧模板/P挡/时效'
@@ -40,7 +40,7 @@ def destination(path,method):
       '/api/continuous-ap/':'ContinuousApPreview，按下/释放、模板、批次和所有权',
       '/api/isa-suppression/':'FramePolicyComposer ISA与TSL9共享计数/校验',
       '/api/summon/':'R79/Summon/TLSSC状态及迟滞门控',
-      '/api/features/':'Business+Advanced 所有闭集开关，C3蓝牙独立授权',
+      '/api/features/':'Business+Advanced 功能开关',
       '/api/preheat/':'PreheatPreview082/347控制，Telemetry全部纯温控解码',
       '/api/das/':'/api/status DAS/AP/HO/NOA/速度及Research RAW',
       '/api/r79/':'R79模板/quiet时隙/截止/AP门控及Telemetry状态',

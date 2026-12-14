@@ -20,32 +20,24 @@ def run_cpp(code, headers=None):
 
 
 class C3Connections(unittest.TestCase):
-    def test_buttons_only_need_radio_for_clients_or_automatic_reconnect(self):
-        worker = (SRC / 's3xy_ble.cpp').read_text()
-        button_demand = worker[worker.index('static bool needsButtonRadio()'):worker.index('static bool encrypted(')]
-        run_cpp(r'''
-#include <cassert>
-struct Peer {bool used=false,autoConnect=false;} peers[3];
-bool autoConnect=true,paused[3]={},clients[3]={};
-''' + button_demand + r'''
-int main(){
-  assert(!needsButtonRadio());
-  peers[2].used=true;assert(!needsButtonRadio());
-  peers[2].autoConnect=true;assert(needsButtonRadio());
-  paused[2]=true;assert(!needsButtonRadio());
-  paused[2]=false;autoConnect=false;assert(!needsButtonRadio());
-  clients[0]=true;assert(needsButtonRadio());
-}
-''')
+    def test_navigation_only_firmware(self):
+        page=(ROOT/'web/index.html').read_text()
+        firmware=''.join(path.read_text() for path in SRC.iterdir() if path.suffix in ('.cpp','.hpp','.inc'))
+        for token in ('/api/buttons','s3xy::','s3xy_ble.hpp','TeslaPort-Buttons','data-s3xy','buttons-panel'):
+            self.assertNotIn(token,firmware+page)
+        self.assertIn('"/api/navigation"',firmware)
+        self.assertIn("'/api/navigation'",page)
+        self.assertIn('route_ble::suspend(true)',firmware)
+        self.assertIn('NimBLEDevice::deleteAllBonds()',firmware)
 
     def test_navigation_wakes_on_new_demand_and_blocks_when_idle(self):
         code = (SRC / 'route_ble.cpp').read_text()
-        worker = (SRC / 's3xy_ble.cpp').read_text()
+        worker = (SRC / 'nav_worker.cpp').read_text()
         requested = code[code.index('bool requested()'):code.index('void disconnect()')]
         suspend = code[code.index('void suspend('):code.index('bool schedule(')]
         radio = code[code.index('bool needsRadio()'):code.index('void shutdown()')]
         wake = code[code.index('void appendStatus('):code.index('  portENTER_CRITICAL', code.index('void appendStatus('))]
-        schedule = worker[worker.index('    if(!stillWanted()&&(route_ble::configured()'):worker.index('    wait=initialized&&stillWanted()')]
+        schedule = worker[worker.index('TickType_t serviceRadio()'):worker.index('void run(')]
         run_cpp(r'''
 #include <atomic>
 #include <cassert>
@@ -55,8 +47,8 @@ uint32_t millis(){return now;}
 bool enqueue=true;
 unsigned wakes=0, stops=0, steps=0;
 namespace route_ble {std::atomic<uint32_t> demand{0};}
-namespace s3xy {
-enum class Op {NavWake};
+namespace nav_worker {
+enum class Op {Wake};
 struct Request {Op op;};
 bool request(Request){assert(route_ble::demand==now);++wakes;return enqueue;}
 }
@@ -70,34 +62,27 @@ void idle(){}
 ''' + requested + suspend + radio + wake + r'''
 }
 }
-bool stillWanted(){return false;}
+using TickType_t=int;
 bool ensure(){return true;}
 void stopRadio(){++stops;}
 constexpr int portMAX_DELAY=-1;
 int pdMS_TO_TICKS(int ms){return ms;}
-int tick(){
-  static bool navOwner=false;
-  int wait=0;
-  do {
 ''' + schedule + r'''
-  }while(false);
-  return wait;
-}
 int main(){
   using namespace route_ble;
   int out=0;
   appendStatus(out,true);assert(!wakes&&!needsRadio());
   paired=true;appendStatus(out,false);assert(!wakes&&!needsRadio());
-  appendStatus(out,true);assert(wakes==1&&tick()==20&&steps==1);
+  appendStatus(out,true);assert(wakes==1&&serviceRadio()==20&&steps==1);
   now+=500;appendStatus(out,true);assert(wakes==1);
-  now+=2999;assert(needsRadio()&&tick()==20);
-  now++;assert(!needsRadio()&&tick()==portMAX_DELAY&&stops==1);
+  now+=2999;assert(needsRadio()&&serviceRadio()==20);
+  now++;assert(!needsRadio()&&serviceRadio()==portMAX_DELAY&&stops==1);
   enqueue=false;appendStatus(out,true);assert(!needsRadio()&&wakes==2);
   enqueue=true;appendStatus(out,true);assert(needsRadio()&&wakes==3);
-  suspend(true);appendStatus(out,true);assert(!needsRadio()&&tick()==portMAX_DELAY);
-  suspend(false);appendStatus(out,true);assert(wakes==4&&tick()==20);
-  now+=3000;pairing=true;assert(needsRadio()&&tick()==20);
-  pairing=false;assert(tick()==portMAX_DELAY);
+  suspend(true);appendStatus(out,true);assert(!needsRadio()&&serviceRadio()==portMAX_DELAY);
+  suspend(false);appendStatus(out,true);assert(wakes==4&&serviceRadio()==20);
+  now+=3000;pairing=true;assert(needsRadio()&&serviceRadio()==20);
+  pairing=false;assert(serviceRadio()==portMAX_DELAY);
 }
 ''')
 

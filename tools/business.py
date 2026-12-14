@@ -4,7 +4,7 @@ from business_fields import SCHEMA
 
 FEATURE_NAMES=['自动打灯','自动变道配置','ULC配置','R79','Summon','Torque A/B/C/H','TSL9',
                'DMS策略','Continuous AP','ISA提示','国家策略','地图区域','视觉速度策略','踏板会话',
-               'AP驾驶配置','灯光','自动换挡','电池预热','S3XY BLE（C3独立管理）','服务恢复','FSD设置','TLSSC']
+               'AP驾驶配置','灯光','自动换挡','电池预热','保留位','服务恢复','FSD设置','TLSSC']
 PREVIEW_MASK=((1<<len(FEATURE_NAMES))-1)&~(1<<18)
 SIZE=SCHEMA['size']
 

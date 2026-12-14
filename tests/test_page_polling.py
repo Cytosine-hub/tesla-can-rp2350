@@ -56,23 +56,24 @@ async function loadBusinessSchema(signal){
 }
 const document={hidden:false,documentElement:{classList:{contains:s=>s==='instrument'&&instrument}}};
 let activeScreen='home',firmwareTransfer=false,busy=false,maintenanceBusy=false;
-let fresh=true,businessFresh=true,advancedFresh=true,researchFresh=true,bleFresh=true;
+let fresh=true,businessFresh=true,advancedFresh=true,researchFresh=true;
 let advancedSchema={},loadAdvancedSchema=async()=>{};
-let current={capture:true},showS3xy=false,networkGuideChecked=true,telemetryAt=0,otaCheckedBoot=null;
+let current={capture:true},networkGuideChecked=true,telemetryAt=0,otaCheckedBoot=null;
 const detailDefinitions=[{id:'nag',sections:[{rows:[{domain:'advanced'}]}]}],telemetryScreens=new Set(['feature-preheat']);
 const rendered=[],requests=[],fields=new Map();
 const $=id=>{if(!fields.has(id))fields.set(id,{hidden:true});return fields.get(id)};
 const setText=()=>{},controls=()=>{};
 function render(state){current=state;fresh=state.linked;rendered.push('status');}
 const renderOverview=()=>{},renderBusiness=s=>{businessCurrent=s;businessFresh=true;rendered.push('business')},renderAdvanced=()=>rendered.push('advanced');
-const renderButtons=()=>{},renderResearch=()=>rendered.push('research'),renderSystem=()=>rendered.push('system'),renderFrames=()=>rendered.push('frames');
+const renderResearch=()=>rendered.push('research'),renderSystem=()=>rendered.push('system'),renderFrames=()=>rendered.push('frames');
 const refreshOta=async()=>rendered.push('ota'),refreshWiFi=async()=>rendered.push('wifi'),refreshHotspot=async()=>{};
 const loadDetailTelemetry=async()=>rendered.push('telemetry');
-let waitingResearch=null,waitingStatus=null;
+let waitingResearch=null,waitingStatus=null,networkDown=false;
 async function fetch(path,options){
  requests.push(path);
  assert.equal(options.headers?.['X-Dashboard-Screen'],activeScreen==='home'&&(path==='/api/status'&&instrument||path==='/api/business')?'home':undefined);
  assert.equal(options.headers?.['X-Dashboard-Compact'],path==='/api/status'&&activeScreen==='home'?'1':undefined);
+ if(path==='/api/business'&&networkDown)throw TypeError('network interrupted');
  if(path==='/api/business'&&failBusiness>0){--failBusiness;throw Error('busy')}
  if((path==='/api/research'&&waitingResearch)||(path==='/api/status'&&waitingStatus)){
   return new Promise((resolve,reject)=>{
@@ -121,6 +122,15 @@ await pollStatus();await settle();
 assert.deepEqual(requests,['/api/status','/api/business','/api/system/rp','/api/business/schema']);requests.length=0;
 failSchema=0;homeSync.after=0;await pollStatus();await settle();
 assert.deepEqual(requests,['/api/status','/api/business/schema']);requests.length=0;
+// WebKit can tear down fetch before visibilitychange on a fast reload.
+networkDown=true;boot++;await pollStatus();await settle();
+assert.deepEqual(requests,['/api/status','/api/business']);requests.length=0;
+networkDown=false;homeSync.after=0;await pollStatus();await settle();
+assert.deepEqual(requests,['/api/status','/api/business','/api/system/rp']);requests.length=0;
+activeScreen='feature-lane';networkDown=true;await poll();
+assert.deepEqual(requests,['/api/business']);requests.length=0;
+networkDown=false;await poll();
+assert.deepEqual(requests,['/api/business','/api/system/rp']);requests.length=0;
 activeScreen='devices';await pollStatus();activeScreen='home';instrument=false;requests.length=0;
 document.hidden=true;pageVisibilityChanged();await pollStatus();await poll();refreshVisiblePage();
 assert.equal(requests.length,0);assert.equal(fresh,false);

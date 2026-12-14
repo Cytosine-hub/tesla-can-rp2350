@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "route_ble.hpp"
 #include "route_crypto.hpp"
-#include "s3xy_ble.hpp"
+#include "nav_worker.hpp"
 #include "tesla_port/protocol.hpp"
 #include <NimBLEDevice.h>
 #include <Preferences.h>
@@ -204,11 +204,11 @@ void suspend(bool value){
 bool schedule(const String& name,bool forget){
   if(pending()||name.length()>17||(!forget&&name.length()&&
     (name.length()!=17||!validVin(name.c_str())))||(!forget&&!name.length()&&!known))return false;
-  s3xy::Request req{};
-  req.op=forget?s3xy::Op::NavForget:s3xy::Op::NavPair;
-  name.toCharArray(req.name,sizeof req.name);
+  nav_worker::Request req{};
+  req.op=forget?nav_worker::Op::Forget:nav_worker::Op::Pair;
+  name.toCharArray(req.vin,sizeof req.vin);
   queued=true;
-  if(s3xy::request(req))return true;
+  if(nav_worker::request(req))return true;
   queued=false;return false;
 }
 void command(const char* name,bool forget){
@@ -317,12 +317,11 @@ void step(bool radio){
     else fail(Error);
   }
 }
-String stateJson(bool editable,bool buttons){
+String stateJson(bool editable){
   String j="{\"state\":\""; j+=labels[state.load()];
   j+="\",\"configured\":";j+=known?"true":"false";
   j+=",\"paired\":";j+=paired?"true":"false";
   j+=",\"busy\":";j+=pending()?"true":"false";
-  j+=",\"buttons\":";j+=buttons?"true":"false";
   j+=",\"editable\":";j+=editable?"true":"false";return j+"}";
 }
 void appendStatus(String& json,bool requestedByHome){
@@ -332,7 +331,7 @@ void appendStatus(String& json,bool requestedByHome){
   // maintenance pause. A failed enqueue must allow the next GET to retry.
   const uint32_t previous=demand.exchange(now);
   const bool wake=!previous||uint32_t(now-previous)>=3000;
-  if(wake&&!s3xy::request({s3xy::Op::NavWake})){demand=0;state=Busy;return;}
+  if(wake&&!nav_worker::request({nav_worker::Op::Wake})){demand=0;state=Busy;return;}
   portENTER_CRITICAL(&lock);
   const Trip t=trip;const uint32_t when=measured;
   portEXIT_CRITICAL(&lock);

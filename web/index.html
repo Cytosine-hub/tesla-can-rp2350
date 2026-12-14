@@ -171,8 +171,6 @@ input[type="checkbox"]:checked { background: var(--good); }
 input[type="checkbox"]:checked::before { transform: translateX(17px); }
 @media (prefers-reduced-motion: no-preference) { input[type="checkbox"]::before { transition: transform 110ms ease-out; } }
 @media (forced-colors: active) { input[type="checkbox"] { appearance: auto; } input[type="checkbox"]::before { content: none; } }
-#buttons-slots:not(:empty) { grid-template-columns: 1fr; }
-#buttons-slots > div { padding: 11px; border: 1px solid var(--line); border-radius: 13px; }
 .scroll, .table-scroll { overflow: auto; max-width: 100%; }
 table { width: 100%; border-collapse: collapse; text-align: left; font-size: .75rem; font-variant-numeric: tabular-nums; }
 th, td { padding: 8px 7px; white-space: nowrap; border-bottom: 1px solid var(--line); }
@@ -510,7 +508,7 @@ html.instrument {
       <strong>ESP32-C3 · 网络管理</strong>
       <div class="row"><button data-c3-reset="1">重启 C3</button></div>
       <p id="device-message" class="feedback" role="status"></p>
-      <details><summary>恢复出厂设置</summary><p>清除设备配置并重新进入首次设置。</p><button data-c3-reset="2" data-s3xy hidden>清设置并保留蓝牙</button><button data-c3-reset="3">恢复出厂设置</button></details>
+      <details><summary>恢复出厂设置</summary><p>清除设备配置并重新进入首次设置。</p><button data-c3-reset="3">恢复出厂设置</button></details>
     </div>
   </section>
   <h2 class="detail-title">固件升级</h2>
@@ -530,12 +528,7 @@ html.instrument {
     </div>
   </section>
   <section><details><summary>固件回滚</summary><button id="update-rollback" disabled>回滚选定板型</button></details></section>
-  <section class="profile-card" data-s3xy hidden><div class="profile-text"><strong>S3XY 按键</strong><small id="device-count">等待蓝牙状态</small></div><a class="button" href="#wireless">无线设置 ›</a></section>
-  <div class="group-heading" data-s3xy hidden><h2>配对与操作</h2></div>
-  <section id="buttons-panel" data-s3xy hidden><h2>S3XY 蓝牙按钮</h2><p>蓝牙开关和按钮动作授权会保存。先配对并验证手势，再授权按钮操作业务。静默测试开启时只影响预览；关闭时按钮触发的已启用功能按条件发送，同样受主控模板、时效和驱动门控约束。</p>
-<p class="status-line" id="buttons-state" role="status">正在读取 C3 蓝牙能力…</p><div class="row"><button id="buttons-master" data-ble>开启蓝牙</button><button id="buttons-scan" data-ble>扫描 5 秒</button><button id="buttons-arm" data-ble>授权按钮操作业务</button><button id="buttons-auto" data-ble>自动重连</button><button id="buttons-reset" data-ble>清空配对记录</button></div>
-<div class="row"><button id="buttons-clear-log" data-ble>清蓝牙日志</button><a href="/api/buttons/log.csv" download="buttons.csv">导出蓝牙日志</a></div><p id="buttons-message" role="status" aria-live="polite"></p><p id="buttons-result" role="status">尚无按钮动作</p><div class="details" id="buttons-slots"></div>
-<details class="mt"><summary>配对新按钮</summary><label for="buttons-found">扫描结果（按钮需处于可发现状态）</label><select id="buttons-found" data-ble><option value="">等待扫描</option></select><label for="buttons-target">保存位置</label><select id="buttons-target" data-ble><option value="0">按钮 1</option><option value="1">按钮 2</option><option value="2">按钮 3</option></select><button id="buttons-pair" data-ble class="mt">配对到空位</button></details></section>
+
 </div>
 <div class="screen" data-screen="vehicle-config" hidden>
   <a class="subpage-back" href="#settings">‹ 设置</a>
@@ -551,12 +544,6 @@ html.instrument {
   <a class="subpage-back" href="#settings">‹ 设置</a>
   <div class="screen-heading"><h1>无线连接</h1></div>
   <div class="group-heading"><h2>Wi-Fi · STA 连接</h2><button id="wifi-add" type="button" disabled>手动添加</button></div>
-  <section class="detail-card" data-s3xy hidden>
-    <label class="detail-row"><span class="detail-copy"><strong>蓝牙总开关</strong><small>保留已配对的按键记录。</small></span><input id="wireless-ble" type="checkbox" role="switch" data-ble disabled></label>
-    <label class="detail-row"><span class="detail-copy"><strong>S3XY 自动连接</strong><small>重新连接已保存的按键。</small></span><input id="wireless-auto" type="checkbox" role="switch" data-ble disabled></label>
-    <a class="list-row" href="#devices"><span><strong>已注册按键</strong><small id="wireless-device-count">—</small></span><span aria-hidden="true">›</span></a>
-    <p id="wireless-ble-feedback" class="detail-note" role="status" hidden></p>
-  </section>
   <section id="c3-maintenance" class="detail-card">
     <p class="detail-note">可连接路由器或手机热点，请使用 2.4 GHz Wi-Fi。连接后可通过固定域名 <strong>http://zzb.local</strong> 访问，IP 由 DHCP 自动分配。</p>
     <p class="detail-note" id="wifi-state" role="status">正在读取 Wi-Fi 连接状态…</p>
@@ -603,8 +590,6 @@ html.instrument {
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
-const showS3xy = false;
-document.querySelectorAll('[data-s3xy]').forEach(panel => panel.hidden = !showS3xy);
 let current = null, sampled = [], busy = false, fresh = false;
 for(let b=0;b<3;b++){
  const card=document.createElement('article');card.className='card';
@@ -622,7 +607,7 @@ function businessControls(){
  });
 }
 function controls(){
- businessControls();bleControls();advancedControls();researchControls();if(systemState)renderSystem(systemState);else updateControls();
+ businessControls();advancedControls();researchControls();if(systemState)renderSystem(systemState);else updateControls();
  document.querySelectorAll('[data-control]').forEach(e=>e.disabled=busy||maintenanceBusy||firmwareTransfer||!fresh);
  for(let b=0;b<3;b++){
   $(`mode-${b}`).options[2].disabled=maintenanceBusy||!fresh||!current?.bench_jumper||!silentUnlocked();
@@ -660,12 +645,14 @@ function renderOverview(s) {
   const active = s.linked && bus.mode !== 0 && Number.isFinite(bus.last_rx_age_ms) && bus.last_rx_age_ms >= 0 && bus.last_rx_age_ms < 1500;
   setText(`home-rate-${bus.index}`,`${bus.bitrate/1000} kbit/s`);
   setText(`home-bus-${bus.index}`,offline ? (s.unavailable?'未知':'离线') : bus.mode === 0 ? '已停用' : active ? '接收正常' : '等待数据');
-  $(`home-bus-${bus.index}`).dataset.active = String(active);
+  const label=$(`home-bus-${bus.index}`);
+  if(label.dataset.active!==String(active))label.dataset.active=String(active);
  }
 }
 function renderRoute(route) {
  const active = route?.active === true;
- $('route-totals').hidden = !active;
+ const totals=$('route-totals');
+ if(totals.hidden!==!active)totals.hidden=!active;
  const valid = n => active && Number.isFinite(n) && n >= 0;
  const km = route?.km, minutes = route?.minutes, charge = route?.arrival_percent;
  setText('route-km',valid(km) ? km < 1 ? Math.round(km*1000)+' m' : km.toFixed(1)+' km' : '—');
@@ -677,7 +664,9 @@ function renderRoute(route) {
 function render(s){
  const changed=fresh!==s.linked||current?.boot_id!==s.boot_id;
  current=s;fresh=s.linked;
- setText('connection',s.simulation?'模拟预览':fresh?'主控在线':'主控离线');$('connection').className='badge '+(fresh?'online':'offline');
+ setText('connection',s.simulation?'模拟预览':fresh?'主控在线':'主控离线');
+ const badge=$('connection'), style='badge '+(fresh?'online':'offline');
+ if(badge.className!==style)badge.className=style;
  if(activeScreen==='home'){
   renderOverview(s);
   if(changed){businessControls();silentControls();}
@@ -896,62 +885,6 @@ async function researchCommand(op){if(researchBusy||!researchFresh||!fresh)retur
 async function researchDownload(){if(researchBusy||!researchState||researchState.active)return;researchBusy=true;researchControls();try{const session=researchState.session,total=researchState.stored,rows=['timestamp_ms,source_ms,epoch,segment,bus,id,flags,dlc,kind,label,data'];let index=0;while(index<total){const r=await fetch('/api/research/page?'+new URLSearchParams({session,index}),{cache:'no-store',signal:AbortSignal.timeout(2500)});const page=await r.json();if(!r.ok||page.session!==session||page.index!==index||!page.rows.length)throw Error('抓包已变化或读取失败，请停止记录后重试。');for(const v of page.rows)rows.push([v.timestamp_ms,v.source_ms,v.epoch,v.segment,v.bus,'0x'+v.id.toString(16),v.flags,v.dlc,v.kind,v.label,v.data].join(','));index+=page.rows.length;$('research-message').textContent='导出 '+index+'/'+total;}
  const url=URL.createObjectURL(new Blob([rows.join('\n')],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='research-'+session+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);$('research-message').textContent='研究记录已导出，包含预览/快照类型及来源时间。';}catch(e){$('research-message').textContent=e.message;}finally{researchBusy=false;researchControls();}}
 $('advanced-apply').addEventListener('click',()=>applyAdvanced());$('advanced-off').addEventListener('click',()=>applyAdvanced(true));$('research-start').addEventListener('click',()=>researchCommand(1));$('research-stop').addEventListener('click',()=>researchCommand(2));$('research-reset').addEventListener('click',()=>researchCommand(3));$('research-mark').addEventListener('click',()=>researchCommand(4));$('research-download').addEventListener('click',researchDownload);
-let bleState=null,bleFresh=false,bleBusy=false;
-const bleActionNames={0:'不操作',1:'NOA取消',2:'踏板模式切换',8:'TLSSC开关',9:'自动打灯开关',10:'Performance踏板',13:'预热开关',14:'FSD开关',3:'仅记录，不发送 · 研究标记C',4:'仅记录，不发送 · 研究标记A',5:'仅记录，不发送 · 研究标记B',6:'仅记录，不发送 · 研究标记D',7:'重置研究记录 · 不发送',11:'左转向灯',12:'右转向灯',15:'AP向右变道',16:'AP向左变道'};
-const bleStateNames=['关闭','待连接','连接中','加密中','读取身份','订阅中','握手中','已就绪','错误'];
-const bleErrors=['','客户端资源不足','连接失败','加密失败','找不到服务','缺少必要特征','身份读取失败','身份不匹配','订阅失败','握手失败','保存失败','会话已失效'];
-const bleDirty=[false,false,false],bleNameDirty=[false,false,false];
-function bleControls(){
- if(!showS3xy)return;
- document.querySelectorAll('[data-ble]').forEach(e=>e.disabled=bleBusy||firmwareTransfer||!bleFresh);
- $('wireless-ble').checked = bleFresh && !!bleState.requested;
- $('wireless-auto').checked = bleFresh && !!bleState.auto_connect;
- if(!bleFresh||firmwareTransfer)return;
- $('buttons-scan').disabled=bleBusy||!bleState.enabled||bleState.scanning;
- $('buttons-arm').disabled=bleBusy||(!(bleState.actions_saved??bleState.actions_armed)&&(!fresh||!businessFresh||!businessCurrent?.settings?.vehicle||!bleState.enabled));
- $('buttons-pair').disabled=bleBusy||!bleState.enabled||!$('buttons-found').value||!!bleState.slots[Number($('buttons-target').value)]?.used;
- for(let n=0;n<3;n++)for(const op of ['connect','disconnect','forget','map','rename','auto','handshake']){const e=$('buttons-'+op+'-'+n);if(e)e.disabled=bleBusy||!bleState.slots[n].used||((op==='connect'||op==='handshake')&&!bleState.enabled);}
-}
-function renderButtons(s){
- bleState=s;bleFresh=!!s.supported;
- const used = bleFresh ? s.slots.filter(slot => slot.used) : [];
- const connected = used.filter(slot => slot.state === 7).length;
- const label = bleFresh ? `${connected} 已连接 · ${used.length} / 3 已配对` : '此连接不提供蓝牙管理';
- setText('device-count',label);setText('wireless-device-count',label);
- if(!bleFresh){$('buttons-state').textContent='蓝牙管理仅由 ESP32-C3 提供；本机 USB 管理不包含无线设备。';bleControls();return;}
- $('buttons-result').textContent=s.last_action?('最近按钮动作：'+(bleActionNames[s.last_action]||s.last_action)+' · '+({0:'主控已受理',1:'主控拒绝，检查当前条件',252:'主控回执超时',253:'动作不支持或已过期',254:'动作未授权或主控状态过期',255:'等待处理'}[s.last_result]||('结果 '+s.last_result))):'尚无按钮动作';
- $('buttons-auto').textContent=s.auto_connect?'关闭自动重连':'开启自动重连';
- $('buttons-master').textContent=s.requested?'关闭蓝牙':'开启蓝牙';$('buttons-arm').textContent=(s.actions_saved??s.actions_armed)?'撤销按钮动作授权':'授权按钮操作业务';
- $('buttons-state').textContent=(s.enabled?'蓝牙已开启':'蓝牙关闭')+(s.scanning?' · 扫描中':'')+' · 队列丢弃 '+s.dropped+' · '+(s.actions_armed?'动作遵循静默测试开关':s.actions_saved?'授权已保存，等待主控就绪':'按钮动作未授权');
- if(!$('buttons-slot-0'))for(let n=0;n<3;n++){
-  const cell=document.createElement('div');cell.id='buttons-slot-'+n;const title=document.createElement('strong');title.textContent='按钮 '+(n+1);const state=document.createElement('p');state.id='buttons-slot-state-'+n;cell.append(title,state);const name=document.createElement('input');name.type='text';name.id='buttons-name-'+n;name.maxLength=27;name.dataset.ble='';name.setAttribute('aria-label','按钮 '+(n+1)+' 名称');name.addEventListener('input',()=>bleNameDirty[n]=true);cell.append(name);
-  for(const gesture of ['single','double','long']){const label=document.createElement('label');label.textContent=({single:'单击',double:'双击',long:'长按'})[gesture];const input=document.createElement('select');input.id='buttons-'+gesture+'-'+n;input.dataset.ble='';
-   for(const [action,name] of Object.entries(bleActionNames))if(action==='0'||(s.action_supported&(2**Number(action)))){const o=document.createElement('option');o.value=action;o.textContent=name;input.append(o);}input.addEventListener('change',()=>bleDirty[n]=true);label.append(input);cell.append(label);}
-  const row=document.createElement('div');row.className='row mt';for(const [op,label] of [['connect','连接'],['disconnect','断开'],['forget','移除'],['map','保存映射'],['rename','保存名称'],['auto','自动重连'],['handshake','重新握手']]){const b=document.createElement('button');b.textContent=label;b.id='buttons-'+op+'-'+n;b.dataset.ble='';b.addEventListener('click',()=>buttonRequest(op==='connect'?4:op==='disconnect'?5:op==='forget'?6:op==='map'?7:op==='rename'?10:op==='auto'?11:13,n));row.append(b);}cell.append(row);$('buttons-slots').append(cell);
- }
- for(const slot of s.slots){const n=slot.slot;if(!bleNameDirty[n])$('buttons-name-'+n).value=slot.name||'';$('buttons-auto-'+n).textContent=slot.auto_connect?'取消自动重连':'自动重连';$('buttons-slot-state-'+n).textContent=(slot.used?bleStateNames[slot.state]:'空位')+(slot.error?' · '+bleErrors[slot.error]:'')+' · 单/双/长 '+slot.gestures.join('/')+' · ACK '+slot.acks;
-  if(!bleDirty[n])['single','double','long'].forEach((g,i)=>$('buttons-'+g+'-'+n).value=slot.actions[i]);$('buttons-target').options[n].disabled=slot.used;}
- const selected=$('buttons-found').value;const choices=JSON.stringify(s.found.map(f=>[f.index,f.address,f.type]));if($('buttons-found').dataset.choices!==choices){$('buttons-found').dataset.choices=choices;$('buttons-found').replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent='选择扫描到的按钮';$('buttons-found').append(empty);
-  for(const f of s.found){const o=document.createElement('option');o.value=f.index;o.textContent=f.address+' · '+f.rssi+' dBm';$('buttons-found').append(o);}if([...$('buttons-found').options].some(o=>o.value===selected))$('buttons-found').value=selected;}
- bleControls();
-}
-async function buttonRequest(op,slot=0,messageId='buttons-message'){
- if(bleBusy||!bleFresh)return;const fields={op};if((op>=3&&op<=7)||[10,11,13].includes(op))fields.slot=slot;if(op===10){fields.name=$('buttons-name-'+slot).value;if(new TextEncoder().encode(fields.name).length>27){$(messageId).textContent='名称最多27个UTF-8字节。';return;}}if(op===11)fields.enabled=bleState.slots[slot].auto_connect?0:1;if(op===12)fields.enabled=bleState.auto_connect?0:1;if(op===3){if(!$('buttons-found').value)return;fields.found=Number($('buttons-found').value);}if(op===7)for(const g of ['single','double','long'])fields[g]=Number($('buttons-'+g+'-'+slot).value);
- bleBusy=true;bleControls();$(messageId).textContent='提交蓝牙操作…';
- try{const r=await fetch('/api/buttons',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(fields),signal:AbortSignal.timeout(2000)});const v=await r.json();if(!r.ok||!v.ok)throw Error(apiError(v.error)||'操作失败');if(op===7)bleDirty[slot]=false;if(op===10)bleNameDirty[slot]=false;$(messageId).textContent=op===8?'已保存按钮动作授权，主控就绪时生效。':op===9?'已撤销按钮动作授权。':'请求已入队，请查看各按钮的实际状态。';}
- catch(e){$(messageId).textContent=e.message;}finally{bleBusy=false;await poll();bleControls();}
-}
-$('wireless-ble').onchange = () => {
- $('wireless-ble-feedback').hidden = false;
- void buttonRequest(bleState?.requested ? 0 : 1,0,'wireless-ble-feedback');
-};
-$('wireless-auto').onchange = () => {
- $('wireless-ble-feedback').hidden = false;
- void buttonRequest(12,0,'wireless-ble-feedback');
-};
-$('buttons-clear-log').onclick=()=>buttonRequest(15);
-$('buttons-auto').addEventListener('click',()=>buttonRequest(12));$('buttons-reset').addEventListener('click',()=>buttonRequest(14));
-$('buttons-master').addEventListener('click',()=>buttonRequest(bleState?.requested?0:1));$('buttons-scan').addEventListener('click',()=>buttonRequest(2));$('buttons-arm').addEventListener('click',()=>buttonRequest((bleState?.actions_saved??bleState?.actions_armed)?9:8));$('buttons-pair').addEventListener('click',()=>buttonRequest(3,Number($('buttons-target').value)));$('buttons-target').addEventListener('change',bleControls);$('buttons-found').addEventListener('change',bleControls);
 function renderFrames(items){
  sampled=items;const body=$('frames');body.replaceChildren();
  for(const f of items.slice().reverse()){
@@ -995,7 +928,10 @@ async function syncHome() {
    }
    let value;
    try { value=await pollRead(path,controller.signal); }
-   catch(_) { continue; }
+   catch(error) {
+    if(error.name==='TypeError')break;
+    continue;
+   }
    if(!valid())return;
    if(!value?.supported)continue;
    if(path==='/api/business'){
@@ -1090,7 +1026,6 @@ function screenRequests(screen) {
  const paths=[];
  if(screen==='can' || screen==='settings' || screen==='vehicle-config' || screen==='functions' || screen.startsWith('feature-'))paths.push('/api/business');
  if(screen==='functions' || detailDefinitions.some(page=>'feature-'+page.id===screen && page.sections.some(section=>section.rows.some(row=>row.domain==='advanced' || row.items?.some(field=>field.domain==='advanced')))))paths.push('/api/advanced');
- if(showS3xy && (screen==='devices'||screen==='wireless'))paths.push('/api/buttons');
  if(screen==='capture')paths.push('/api/research');
  if(screen==='can'||screen==='devices'||screen==='maintenance'||screen==='vehicle-config'||screen==='functions'||screen.startsWith('feature-'))paths.push('/api/system/rp');
  return paths;
@@ -1098,7 +1033,7 @@ function screenRequests(screen) {
 async function poll() {
  if(activeScreen==='home' || document.hidden || polling || firmwareTransfer || busy || maintenanceBusy)return;
  polling=true;const controller=pollController=new AbortController(),screen=activeScreen;
- const renders={'/api/business':renderBusiness,'/api/advanced':renderAdvanced,'/api/buttons':renderButtons,'/api/research':renderResearch,'/api/system/rp':renderSystem};
+ const renders={'/api/business':renderBusiness,'/api/advanced':renderAdvanced,'/api/research':renderResearch,'/api/system/rp':renderSystem};
  try {
   const requests=screenRequests(screen);
   if(requests.includes('/api/business') && !businessSchema)await loadBusinessSchema(controller.signal);
@@ -1111,6 +1046,8 @@ async function poll() {
    } catch(error) {
     if(document.hidden || controller.signal.aborted || activeScreen!==screen)break;
     renders[path]({supported:false});
+    // WebKit may reject fetch during teardown before pagehide arrives.
+    if(error.name==='TypeError')return;
    }
   }
   if(document.hidden || controller.signal.aborted || activeScreen!==screen || firmwareTransfer || busy || maintenanceBusy)return;
@@ -1131,7 +1068,7 @@ function pageVisibilityChanged() {
  resetHomeSync();
  clearTimeout(statusExpiry);statusExpiry=null;statusFailures=0;
  if(document.hidden) {
-  fresh=businessFresh=advancedFresh=researchFresh=bleFresh=false;
+  fresh=businessFresh=advancedFresh=researchFresh=false;
   if(current)renderOverview({...current,linked:false});controls();
  } else {
   // Aborted requests release their in-flight guards before the immediate refresh.
@@ -1305,11 +1242,10 @@ async function navSetup(fields=null) {
   if(!v || !Object.hasOwn(routeStates,v.state)) throw Error();
   navConfig=v;
   if(fields)vin.value='';
-  $('nav-vin-row').hidden=!!v.configured||v.buttons;
+  $('nav-vin-row').hidden=!!v.configured;
   forget.hidden=!v.configured;
-  pair.textContent=v.buttons?'停用按键蓝牙':v.paired?'重新配对':v.configured?'重试配对':'开始配对';
-  const hint=v.buttons?'使用导航需要先停用按键蓝牙，保留原配对记录。':
-    v.busy && !['searching','connecting','card','verifying'].includes(v.state)?'正在处理…':routeStates[v.state];
+  pair.textContent=v.paired?'重新配对':v.configured?'重试配对':'开始配对';
+  const hint=v.busy && !['searching','connecting','card','verifying'].includes(v.state)?'正在处理…':routeStates[v.state];
   const reason=!v.editable && hotspotEditable && systemState?.hold
    ?' 主控已停机，请先到「设置 → 诊断 / 恢复」恢复静默监听，等首页显示 P 挡。'
    :!v.editable?' 修改配对请在 P 挡下直连已改密码的 C3 热点。':'';
@@ -1326,12 +1262,6 @@ $('nav-setup').ontoggle=()=>navSetup();
 $('nav-form').onsubmit=async e=>{
  e.preventDefault();
  if(!navConfig?.editable||navReading||navConfig.busy)return;
- if(navConfig.buttons){
-  if(!confirm('停用按键蓝牙，保留已有按键记录？'))return;
-  try{await readJson('/api/buttons',{op:0});await navSetup();}
-  catch(_){setText('nav-message','停用失败，请稍后重试。');}
-  return;
- }
  const vin=navConfig.configured?'':$('nav-vin').value.trim().toUpperCase();
  if(!navConfig.configured&&!/^[A-HJ-NPR-Z0-9]{17}$/.test(vin)){
   setText('nav-message','请核对 17 位 VIN，不含字母 I、O、Q。');return;
@@ -1751,8 +1681,9 @@ function focusedFieldKeys(domain) {
  }
  return keys;
 }
-const detailControls = [];
-const detailStats = [];
+// Build a detail screen on first access. Keep its input nodes (and any
+// unsaved edits) when switching screens, but only render the visible group.
+const detailControls = new Map();
 let detailTelemetry = new Map(), telemetryLoading = false, telemetryAt = 0, nagPreference = 6;
 const telemetryScreens = new Set(['feature-preheat','feature-r79','feature-shift','feature-region','feature-continuous']);
 const settingState = domain => domain === 'advanced' ? advancedCurrent : businessCurrent;
@@ -1905,7 +1836,7 @@ function addDetailLink(row,container) {
  item.append(settingCopy(row.text),makeNode('span',null,'›'));
  container.append(item);
 }
-function addDetailRow(row,container,message) {
+function addDetailRow(row,container,message,group) {
  if (row.kind === 'link') {addDetailLink(row,container);return;}
  if (row.kind === 'stats') {
   if (row.title) container.append(makeNode('h2','detail-title',row.title));
@@ -1913,7 +1844,7 @@ function addDetailRow(row,container,message) {
    const value = makeNode('strong',null,'—'), line = makeNode('div','detail-stat');
    line.append(makeNode('span',null,label),value);
    container.append(line);
-   detailStats.push({element:value,key,format});
+   group.stats.push({element:value,key,format});
   }
   return;
  }
@@ -1923,20 +1854,20 @@ function addDetailRow(row,container,message) {
    const button = makeNode('button',null,'读取诊断');
    button.onclick = () => loadDetailTelemetry(message);
    buttons.append(button);
-   detailControls.push({input:button,kind:'telemetry'});
+   group.controls.push({input:button,kind:'telemetry'});
   } else {
    if (row.label) container.append(makeNode('h2','detail-title',row.label));
    for (const [action,title] of row.items) {
     const button = makeNode('button',action===17?'primary':null,title);
     button.onclick = () => manualAction(action);
     buttons.append(button);
-    detailControls.push({input:button,kind:'action'});
+    group.controls.push({input:button,kind:'action'});
    }
   }
   container.append(buttons);
   return;
  }
- if (row.kind === 'form') {addDetailForm(row,container,message);return;}
+ if (row.kind === 'form') {addDetailForm(row,container,message,group);return;}
  const displayRow = makeNode('label','detail-row');
  const nag = row.kind.startsWith('nag-');
  const title = row.title || (row.kind === 'nag-enable' ? '已启用' : 'NAG 方法');
@@ -1948,7 +1879,7 @@ function addDetailRow(row,container,message) {
  container.append(displayRow);
  const domain = row.domain || 'business';
  const control = {...row,nag,input,domain,displayRow};
- detailControls.push(control);
+ group.controls.push(control);
  input.onchange = () => {
   const value = values ? Number(input.value) : (input.checked ? row.onValue ?? 1 : row.offValue ?? 0);
   if (row.kind === 'nag-method' && !hasFeature(5) && !hasFeature(6)) {
@@ -1973,7 +1904,7 @@ function addDetailRow(row,container,message) {
   void saveDetail(domain,patch,message,nag ? () => {nagPreference = method;} : undefined);
  };
 }
-function addDetailForm(row,container,message) {
+function addDetailForm(row,container,message,group) {
  const form = makeNode('form','detail-form');
  const layout = makeNode('div','detail-fields'+(row.items.length===1?' one':''));
  const save = makeNode('button','primary',row.title);
@@ -1984,7 +1915,7 @@ function addDetailForm(row,container,message) {
   input.type = 'number';input.required = true;
   label.append(makeNode('span',null,field.title),input);
   layout.append(label);
-  detailControls.push({...field,input,form,domain,kind:'number'});
+  group.controls.push({...field,input,form,domain,kind:'number'});
   input.oninput = () => {
    input.dataset.edited = 'true';
    save.disabled = !settingAvailable(domain);
@@ -1993,7 +1924,7 @@ function addDetailForm(row,container,message) {
  });
  form.append(layout,save);
  container.append(form);
- detailControls.push({input:save,form,domain,kind:'save',when:row.when});
+ group.controls.push({input:save,form,domain,kind:'save',when:row.when});
  form.onsubmit = async event => {
   event.preventDefault();
   const edits = inputs.filter(({input})=>input.dataset.edited==='true');
@@ -2004,10 +1935,12 @@ function addDetailForm(row,container,message) {
   });
  };
 }
-function buildFeaturePages() {
- for (const page of detailDefinitions) {
+function mountFeaturePage(screen) {
+  const page=detailDefinitions.find(item=>'feature-'+item.id===screen);
+  if(!page)return;
+  const group={controls:[],stats:[]};
   const panel = makeNode('div','screen feature-page');
-  panel.dataset.screen = 'feature-'+page.id;
+  panel.dataset.screen = screen;
   panel.hidden = true;
   const back = makeNode('a','subpage-back','‹　设置');back.href = '#settings';
   const header = makeNode('div','screen-heading');
@@ -2018,16 +1951,21 @@ function buildFeaturePages() {
   for (const section of page.sections) {
    if (section.title) panel.append(makeNode('h2','detail-title',section.title));
    const box = makeNode('section','detail-card');
-   for (const row of section.rows) addDetailRow(row,box,message);
+   for (const row of section.rows) addDetailRow(row,box,message,group);
    panel.append(box);
   }
   $('feature-pages').append(panel);
- }
+  screens.set(screen,panel);
+  detailControls.set(screen,group);
+}
+function buildSettingsSwitches() {
+ const group={controls:[],stats:[]};
+ detailControls.set('settings',group);
  for (const [id,index,title] of [['setting-isa',9,'ISA 提醒抑制'],['setting-dms',7,'关闭驾驶员监控']]) {
   const input = makeSettingInput();
   input.setAttribute('aria-label',title);
   $(id).append(input);
-  detailControls.push({input,feature:index,kind:'feature',domain:'business'});
+  group.controls.push({input,feature:index,kind:'feature',domain:'business'});
   input.onchange = () => {
    const checked = input.checked;
    renderDetailPages();
@@ -2036,8 +1974,10 @@ function buildFeaturePages() {
  }
 }
 function renderDetailPages() {
+ const group=detailControls.get(activeScreen);
+ if(!group)return;
  const settings = businessCurrent?.settings;
- for (const control of detailControls) {
+ for (const control of group.controls) {
   const {input,kind,domain} = control;
   const ready = settingAvailable(domain);
   const snapshot = settingState(domain);
@@ -2067,7 +2007,7 @@ function renderDetailPages() {
    input.disabled ||= !control.form.querySelector('[data-edited=true]');
   }
  }
- for (const {element,key,format} of detailStats) {
+ for (const {element,key,format} of group.stats) {
   const [type,index] = key.split(':');
   let value = '—';
   if (fresh && key === 'ap' && current?.ap_valid) value = current.ap_state;
@@ -2106,7 +2046,7 @@ async function loadDetailTelemetry(message) {
  finally {telemetryLoading = false;renderDetailPages();}
 }
 
-buildFeaturePages();
+buildSettingsSwitches();
 const screens = new Map([...document.querySelectorAll('[data-screen]')].map(panel => [panel.dataset.screen, panel]));
 const routeSections = new Map([['capture-panel','capture'],['research-panel','capture'],['telemetry-panel','capture'],
  ['ota-panel','devices'],['ota','devices'],['advanced-panel','functions'],['feature-assist','feature-vision']]);
@@ -2255,7 +2195,9 @@ window.addEventListener('pagehide',()=>{ pageAway=true;syncInstrumentDisplay(); 
 window.addEventListener('pageshow',()=>{ pageAway=false;syncInstrumentDisplay(); });
 function navigateFromHash() {
  const hash = location.hash.slice(1);
- const active = routeSections.get(hash) || (screens.has(hash) ? hash : 'home');
+ const targetScreen=routeSections.get(hash)||hash;
+ if(targetScreen.startsWith('feature-') && !screens.has(targetScreen))mountFeaturePage(targetScreen);
+ const active=screens.has(targetScreen)?targetScreen:'home';
  statusController?.abort();
  pollController?.abort();
  if(active==='home' || activeScreen==='home'){
@@ -2276,7 +2218,7 @@ function navigateFromHash() {
  if (target && routeSections.has(hash)) requestAnimationFrame(() => target.scrollIntoView({block:'start'}));
  if ((active === 'devices' || active === 'about') && fresh && !maintenanceBusy && otaCheckedBoot !== current.boot_id) refreshOta();
  if(!document.hidden)setTimeout(refreshVisiblePage,0);
- if (active.startsWith('feature-')) renderDetailPages();
+ renderDetailPages();
 }
 window.addEventListener('hashchange',navigateFromHash);
 for (const link of document.querySelectorAll('[data-nav]')) {
@@ -2320,6 +2262,7 @@ controls();
 setInterval(pollStatus,500);
 setTimeout(()=>setInterval(poll,2000),250);
 document.addEventListener('visibilitychange',pageVisibilityChanged);
+window.addEventListener('pagehide',()=>{statusController?.abort();pollController?.abort();});
 setInterval(()=>{if((activeScreen==='wireless'||!networkGuideChecked||!$('network-guide').hidden)&&!document.hidden)void refreshWiFi();},3000);
 </script>
 </body>
