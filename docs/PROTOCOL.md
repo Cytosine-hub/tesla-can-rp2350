@@ -91,6 +91,16 @@ C3 在有客户端读取旧预览接口时每秒发送一次 op8 并缓存快照
 
 ## C3 仪表盘和导航蓝牙
 
+v0.3.9 扩展只读 `GET /api/system/c3`。统计在 C3 重启后清零，时间戳与 `uptime_ms` 使用同一 32 位毫秒时钟，有相应事件后才有效。页面使用无符号差值估算本地发生时间。
+
+| 字段 | 含义 |
+|---|---|
+| `wifi_disconnects`、`wifi_last_disconnect_ms`、`wifi_last_reason` | STA 获取 IP 后发生断开的次数、最近时刻及原因码。连续连接失败不重复计数，主动切换也可能计入 |
+| `http_longest_ms`、`http_slow_500ms`、`http_last_slow_ms` | HTTP 主循环单次处理最长耗时、耗时至少 500 ms 的次数和最近一次开始时刻，不含整个分段下载所需时间 |
+| `http_asset_failures`、`http_incomplete_headers` | 网页或配置描述文件传输失败次数、未收完整的短请求头被释放次数 |
+| `rp_linked`、`rp_status_timeouts`、`rp_last_timeout_ms`、`rp_max_gap_ms` | C3 观察到的主控在线状态、有效状态包间隔超过 1,500 ms 的次数、最近一次越过期限的时刻及最长间隔。首次收到状态前不计超时，同一次中断只计一次 |
+| `uart_errors` | C3 串口解码 CRC、格式与溢出错误合计 |
+
 C3 v0.3.4 通过 `GET /api/status` 的 `X-Dashboard-Compact: 1` 请求头选择首页精简回复，返回 `compact: true`。不带该头时仍返回完整状态。横屏首页还带 `X-Dashboard-Screen: home` 续订导航。该头用于 `GET /api/business` 时只读一次配置，不启动周期查询。C3 的 `/api/business/schema` 和 `/api/advanced/schema` 采用 `Content-Encoding: gzip`，浏览器自动解压。自写 HTTP 客户端按响应头解压后再解析 JSON。USB 管理端保持原格式。
 
 从 v0.3.6 起，精简状态请求可加 `X-Dashboard-Init: 1` 查询引导步骤 `setup_step`（`password`、`wifi`、`ready`）。仅无请求体的 HTTP/1.1 精简状态 GET 可保持连接，最多同时保留两条，空闲超时 2 秒。客户端须允许服务器关闭连接。`GET /api/system/c3` 提供累计读取、连接复用、写入失败计数 `dashboard_reads`、`dashboard_reused`、`dashboard_write_failures`，以及临时关闭 STA 省电的状态 `dashboard_awake`。

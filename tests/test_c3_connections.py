@@ -20,6 +20,26 @@ def run_cpp(code, headers=None):
 
 
 class C3Connections(unittest.TestCase):
+    def test_quality_counts_each_loss_once_and_handles_clock_wrap(self):
+        run_cpp(r'''
+#include "connection_quality.hpp"
+#include <cassert>
+int main(){
+  StationQuality wifi;
+  wifi.disconnected(400,201);assert(!wifi.losses);
+  wifi.acquired();wifi.acquired();wifi.disconnected(800,4);wifi.disconnected(900,5);
+  assert(wifi.losses==1&&wifi.lastLoss==800&&wifi.reason==4);
+  wifi.acquired();wifi.disconnected(1000,8);
+  assert(wifi.losses==2&&wifi.lastLoss==1000&&wifi.reason==8);
+  StatusQuality rp;
+  rp.observe(599,UINT32_MAX-900,1500);assert(!rp.gaps&&rp.longest==1500);
+  rp.observe(600,UINT32_MAX-900,1500);rp.observe(1000,UINT32_MAX-900,1500);
+  assert(rp.gaps==1&&rp.lastGap==599&&rp.longest==1901);
+  rp.received();rp.observe(2501,1000,1500);
+  assert(rp.gaps==2&&rp.lastGap==2500&&rp.longest==1901);
+}
+''')
+
     def test_navigation_over_wifi_obeys_origin_interface_and_park_checks(self):
         source=(SRC/'main.cpp').read_text()
         checks=source[source.index('static bool navParked()'):source.index('static void navHttp()')]
@@ -202,20 +222,35 @@ struct String:std::string{
   bool equalsIgnoreCase(const char* v)const{return !strcasecmp(c_str(),v);}
 };
 static std::string sent;
-static bool shortWrite=false;
+static bool shortWrite=false,blocked=false;
+static std::string chunks;
 static int fakeSend(int fd,const char* bytes,size_t size,int flags){
   assert(fd>=0&&flags==MSG_DONTWAIT);
+  if(fd==20&&memcmp(bytes,"HTTP/",5)!=0){
+    if(blocked){errno=EAGAIN;return -1;}
+    assert(size<=2920);
+    size=size>700?700:size;
+    chunks.append(bytes,size);
+    return int(size);
+  }
   sent.assign(bytes,size);
   return int(size)-int(shortWrite);
 }
 #define send fakeSend
+static bool partial=false;
+static int fakeRecv(int fd,char* p,size_t n,int flags){
+  assert(flags==(MSG_PEEK|MSG_DONTWAIT));
+  const char* raw=fd==9&&partial?"GET /":"GET / HTTP/1.1\r\n\r\n";
+  assert(strlen(raw)==n);memcpy(p,raw,n);return int(n);
+}
+#define recv fakeRecv
 uint32_t now=UINT32_MAX-20;
 uint32_t millis(){return now;}
 struct Socket {int id; bool ready=false,open=true;};
 struct WiFiClient {
   std::shared_ptr<Socket> socket;
   int fd(){return socket?socket->id:-1;}
-  bool available(){return socket&&socket->ready;}
+  int available(){return socket&&socket->ready ? (fd()==9&&partial?5:18):0;}
   bool connected(){return socket&&socket->open;}
   void stop(){socket.reset();}
 };
@@ -231,6 +266,13 @@ struct WebServer {
   WiFiClient _currentClient;
   uint32_t _statusChange=0;
   std::deque<WiFiClient> accepted;
+  struct Listener {
+    std::deque<WiFiClient>& q;
+    WiFiClient available(){
+      if(q.empty())return {};
+      auto next=q.front();q.pop_front();return next;
+    }
+  } _server{accepted};
   std::vector<int> handled;
   virtual void handleClient(){
     if(_currentStatus==HC_NONE){
@@ -249,6 +291,32 @@ struct WebServer {
         run_cpp(r'''
 #include "dashboard_server.hpp"
 int main(){
+  {
+    DashboardServer d;
+    auto a=std::make_shared<Socket>(Socket{9,true});
+    auto phone=std::make_shared<Socket>(Socket{10,true});
+    partial=true;
+    d.accepted={{a},{phone}};d.handleClient();d.handleClient();
+    assert(d.handled.size()==1&&d.handled.back()==10);
+    partial=false;d.handleClient();assert(d.handled.back()==9);
+    partial=true;d.accepted={{a}};d.handleClient();now+=2001;d.handleClient();
+    assert(d.incompleteHeaders==1&&a.use_count()==1);partial=false;
+    static const uint8_t body[5000]={1,2,3};
+    d.respond=[](WebServer* server){
+      if(server->_currentClient.fd()==20)
+        static_cast<DashboardServer*>(server)->sendAsset("text/html",body,sizeof body);
+    };
+    auto slow=std::make_shared<Socket>(Socket{20,true});
+    d.accepted={{slow},{phone}};d.handleClient();
+    assert(sent.find("Content-Length: 5000\r\n")!=std::string::npos);
+    blocked=true;d.handleClient();assert(d.handled.back()==10&&chunks.empty());
+    blocked=false;
+    for(int i=0;i<10;i++){now+=10;d.handleClient();}
+    assert(chunks.size()==sizeof body&&!memcmp(chunks.data(),body,sizeof body));
+    assert(!d.assetFailures&&slow.use_count()==1);
+    d.accepted={{slow}};d.handleClient();now+=6001;d.handleClient();
+    assert(d.assetFailures==1&&slow.use_count()==1);
+  }
   {
     DashboardServer d;
     d.respond=[](WebServer* server){

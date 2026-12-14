@@ -4,6 +4,34 @@ import subprocess
 import unittest
 ROOT=Path(__file__).resolve().parents[1]
 class PagePollingTests(unittest.TestCase):
+    def test_quality_report_distinguishes_page_and_device_and_omits_secrets(self):
+        page=(ROOT/'web/index.html').read_text()
+        source=page[page.index('const homeQuality='):page.index('function stopStatusLoop(')]
+        source+=page[page.index('function qualityRows('):page.index('function showQuality(')]
+        subprocess.run(['node','-e',"const assert=require('node:assert/strict');"+source+r'''
+noteHomeRead(120);noteHomeRead(900);
+noteHomeRead(0,new TypeError());noteHomeRead(0,new DOMException('timeout','AbortError'));
+noteHomeRead(0,Error('bad response'));
+const pageOnly=Object.fromEntries(qualityRows(null,100000));
+assert.equal(pageOnly['成功 / 失败'],'2 / 3 次');
+assert.equal(pageOnly['超时 / 网络错误 / 响应异常'],'1 / 1 / 1');
+assert.equal(pageOnly['平均 / 最慢'],'510 / 900 ms');
+assert.equal(pageOnly['耗时 ≥ 500 ms'],'1 次');
+assert(!('主控状态' in pageOnly));
+const device={
+ uptime_ms:1200,wifi_disconnects:1,wifi_last_disconnect_ms:0xffffffff-799,
+ wifi_rssi_dbm:-50,wifi_last_reason:202,rp_status_timeouts:0,rp_max_gap_ms:513,
+ uart_errors:0,rp_linked:true,http_slow_500ms:0,http_longest_ms:78,dashboard_reads:80,
+ dashboard_reused:78,dashboard_write_failures:0,http_incomplete_headers:0,http_asset_failures:0,
+ ssid:'hiddenSSID',vin:'hiddenVIN',password:'hiddenPASS',navigation:{km:123456}
+};
+const rows=Object.fromEntries(qualityRows(device,100000));
+assert.equal(rows['主控状态'],'在线');
+assert.equal(rows['最近断开原因码'],'202');
+assert(rows['Wi-Fi 断开（含主动切换）'].includes(new Date(98000).toLocaleTimeString()));
+assert(!/hidden|123456|undefined|NaN/.test(JSON.stringify(rows)));
+'''],check=True)
+
     def test_dashboard_delays_do_not_skip_ticks_or_extend_sample_lifetime(self):
         page=(ROOT/'web/index.html').read_text()
         source=page[page.index('// Status polling stays independent'):page.index('function screenRequests(')]
@@ -28,7 +56,7 @@ function fire(id){
  timers.delete(id);now=t.at;return t.callback();
 }
 function fetch(path,{headers,signal}){
- assert.equal(path,'/api/status');assert.equal(++pending,1);
+ assert.equal(path,'/api/status');assert(++pending<=2);
  assert.equal(headers['X-Dashboard-Init'],requests===0?'1':undefined);
  assert.equal(headers['X-Dashboard-Screen'],homeSync?'home':undefined);
  requests++;
@@ -43,20 +71,41 @@ function fetch(path,{headers,signal}){
  let read=runStatusLoop();now=20;resolveRead();await read;
  assert(networkGuideChecked&&fresh);
  assert.equal(timers.get(statusTimer).at,500);
- read=fire(statusTimer);now+=560;resolveRead();await read;
- assert.equal(timers.get(statusTimer).at,1060);
+ read=fire(statusTimer);now+=600;resolveRead();await read;
+ assert.equal(timers.get(statusTimer).at,1100);
+ assert.equal(homeQuality.slow,1);assert.equal(homeQuality.max,600);
+ assert.equal(timers.get(statusExpiry).at,1650);
  read=fire(statusTimer);now+=20;resolveRead();await read;
  const expires=statusExpiry;
  read=fire(statusTimer);
- const deadline=[...timers.keys()].find(k=>k!==expires);
- assert.equal(timers.get(deadline).at, timers.get(expires).at-80);
- fire(deadline);await read;
- assert(!fresh);assert.equal(statusFailures,1);assert.equal(statusExpiry,expires);
+ const [spare,deadline]=[...timers.keys()].filter(k=>k!==expires).sort((a,b)=>timers.get(a).at-timers.get(b).at);
+ assert.equal(timers.get(deadline).at,now+1300);
+ const last=now;
+ fire(spare);assert.equal(pending,2);assert(now-last>=500);
+ now+=35;resolveRead();await read;
+ assert.equal(homeQuality.extra,1);assert.equal(homeQuality.timeout,0);
+ assert.equal(pending,0);assert(!timers.has(expires));assert(!timers.has(deadline));
+ assert.equal(timers.get(statusTimer).at,now+465);
+ read=fire(statusTimer);
+ const stale=statusExpiry;
+ const [retry,limit]=[...timers.keys()].filter(k=>k!==stale).sort((a,b)=>timers.get(a).at-timers.get(b).at);
+ fire(retry);assert.equal(pending,2);
+ fire(stale);assert(shown.unavailable);assert.equal(badge.text,'等待刷新');
+ assert.equal(homeQuality.expired,1);
+ fire(limit);await Promise.resolve();
+ fire([...timers.keys()][0]);await read;
+ assert(!fresh);assert.equal(statusFailures,1);assert.equal(statusExpiry,null);
+ assert.equal(homeQuality.timeout,2);assert.equal(badge.text,'正在重连');
+ assert.equal(timers.get(statusTimer).at,now+150);
  read=fire(statusTimer);assert.equal(pending,1);
- fire(expires);assert(shown.unavailable);assert.equal(badge.text,'正在重连');
  now+=100;resolveRead();await read;assert(fresh&&!shown.unavailable);
+ read=fire(statusTimer);const old=statusExpiry;fire(old);
+ now+=550;resolveRead();await read;
+ assert(!fresh&&shown.unavailable);assert.equal(statusExpiry,null);
+ assert.equal(homeQuality.expired,3);
  read=fire(statusTimer);document.hidden=true;stopStatusLoop();await read;
  assert.equal(statusTimer,null);assert.equal(pending,0);assert.equal(statusFailures,0);
+ assert.equal(homeQuality.timeout,2);assert.equal(homeQuality.network+homeQuality.invalid,0);
 })().catch(e=>{console.error(e);process.exitCode=1});
 '''
         subprocess.run(['node','-e',harness+source+cases],check=True)
@@ -73,12 +122,13 @@ const badge={},$=()=>badge,setText=(id,value)=>badge.text=value;
 const renderOverview=s=>{shown=s},controls=()=>disabled=!fresh;
 function render(s){current=s;fresh=s.linked;renderOverview(s);controls()}
 const timers=new Map();
+const performance={now:()=>0};
 function setTimeout(callback,ms){timers.set(callback,ms);return callback}
 function clearTimeout(id){timers.delete(id)}
 const live={linked:true,status_age_ms:350,speed_kph:45,buses:[]};
 let next=live;
 async function fetch(){
- if(!next)throw Error('temporary network failure');
+ if(!next)throw TypeError('temporary network failure');
  return {ok:true,json:async()=>next};
 }
 '''
@@ -86,7 +136,8 @@ async function fetch(){
 (async()=>{
  await pollStatus();assert(fresh&&!disabled);assert.equal(timers.get(statusExpiry),1150);
  next=null;await pollStatus();
- assert.equal(shown,live);assert(disabled);assert.equal(badge.text,'正在重连');
+ assert.equal(shown,live);assert(disabled);assert.notEqual(badge.text,'正在重连');
+ assert.equal(homeQuality.network,1);assert.equal(homeQuality.timeout,0);
  const first=statusExpiry;next=live;await pollStatus();
  assert(!timers.has(first));assert.equal(statusFailures,0);assert(fresh&&!disabled);
  next=null;await pollStatus();await pollStatus();assert.equal(badge.text,'C3 无响应');

@@ -7,6 +7,7 @@
 #include "mdns_ipv4.hpp"
 #include "dashboard_server.hpp"
 #include "dashboard_power.hpp"
+#include "connection_quality.hpp"
 #include <Preferences.h>
 #include "esp_ota_ops.h"
 #include "esp_task_wdt.h"
@@ -32,6 +33,8 @@
 using namespace tesla_port;
 static HardwareSerial bridge(1);
 static DashboardServer server(80);
+static StationQuality stationQuality;
+static StatusQuality statusQuality;
 static Decoder decoder;
 static Status latest;
 static FeatureSnapshot featureState;
@@ -76,6 +79,7 @@ static void printConnectionInfo() {
 }
 
 static void receive() {
+  if(statusSeen)statusQuality.observe(millis(),statusAt,kStaleMs);
   if(!bridge.available())return;
   Packet packet;
   uint8_t bytes[128];
@@ -96,7 +100,9 @@ static void receive() {
           featurePoll.invalidate();businessPoll.invalidate();advancedPoll.invalidate();
           bridgeReply.cancel();
         }
-        latest = decoded; statusSeen = true; statusAt = millis();
+        const uint32_t now=millis();
+        if(statusSeen)statusQuality.observe(now,statusAt,kStaleMs);
+        latest = decoded; statusSeen = true; statusAt = now;statusQuality.received();
       } else if(packet.type==PacketType::AdvancedSnapshot){
         AdvancedState decoded;if(readAdvancedSnapshot(packet,decoded)&&advancedReplies.accept(packet.sequence,millis())){advancedState=decoded;advancedSeen=true;advancedAt=millis();}
       } else if(packet.type==PacketType::BusinessSnapshot){
@@ -311,9 +317,7 @@ static String businessJson(){
   for(unsigned n=0;n<uint8_t(Feature::Count);++n){if(n)j+=',';j+=businessState.reasons[n];}j+="]}";return j;
 }
 template<size_t N> static void sendSchema(const uint8_t (&data)[N]){
-  server.sendHeader("Content-Encoding","gzip");
-  server.sendHeader("Cache-Control","no-store");
-  server.send_P(200,"application/json",reinterpret_cast<const char*>(data),N);
+  server.sendAsset("application/json",data,N);
 }
 static String advancedJson(){String j;j.reserve(1536);j="{\"supported\":";j+=advancedSeen?"true":"false";j+=",\"linked\":";j+=(linked()&&advancedSeen&&uint32_t(millis()-advancedAt)<=kStaleMs)?"true":"false";j+=",\"settings\":{";
   for(unsigned n=0;n<unsigned(AdvancedField::Count);++n){if(n)j+=',';j+='"';j+=kAdvancedFields[n].key;j+="\":";j+=advancedState.settings.values[n];}
@@ -476,7 +480,7 @@ static void managementRoutes(){
     const auto free=ESP.getFreeHeap();
     const auto minimum=ESP.getMinFreeHeap();
     const auto largest=ESP.getMaxAllocHeap();
-    String json;json.reserve(512);
+    String json;json.reserve(960);
     json="{\"supported\":true,\"free_heap\":";json+=free;
     json+=",\"min_free_heap\":";json+=minimum;
     json+=",\"largest_free_block\":";json+=largest;
@@ -489,6 +493,17 @@ static void managementRoutes(){
     json+=",\"dashboard_reused\":";json+=server.statusReused;
     json+=",\"dashboard_write_failures\":";json+=server.statusWriteFailures;
     json+=",\"dashboard_awake\":";json+=dashboardPower.active()?"true":"false";
+    json+=",\"wifi_disconnects\":";json+=stationQuality.losses.load();
+    json+=",\"wifi_last_disconnect_ms\":";json+=stationQuality.lastLoss.load();
+    json+=",\"wifi_last_reason\":";json+=stationQuality.reason.load();
+    json+=",\"rp_status_timeouts\":";json+=statusQuality.gaps;
+    json+=",\"rp_last_timeout_ms\":";json+=statusQuality.lastGap;
+    json+=",\"rp_max_gap_ms\":";json+=statusQuality.longest;
+    json+=",\"rp_linked\":";json+=linked()?"true":"false";
+    json+=",\"uart_errors\":";json+=decoder.counters.crcErrors+decoder.counters.malformed+decoder.counters.overflow;
+    json+=",\"http_last_slow_ms\":";json+=server.lastSlow;
+    json+=",\"http_asset_failures\":";json+=server.assetFailures;
+    json+=",\"http_incomplete_headers\":";json+=server.incompleteHeaders;
     if(WiFi.status()==WL_CONNECTED){json+=",\"wifi_rssi_dbm\":";json+=WiFi.RSSI();}
     json+=",\"uptime_ms\":";json+=millis();
     json+=",\"reset_pending\":";json+=resetToken?"true":"false";
@@ -651,8 +666,7 @@ static void configureHttp() {
   server.on("/api/navigation", HTTP_GET, navHttp);
   server.on("/api/navigation", HTTP_POST, navHttp);
   server.on("/", HTTP_GET, [] {
-    server.sendHeader("Content-Encoding", "gzip"); server.sendHeader("Cache-Control", "no-store");
-    server.send_P(200, "text/html; charset=utf-8", reinterpret_cast<const char*>(dashboard_gz), sizeof(dashboard_gz));
+    server.sendAsset("text/html; charset=utf-8",dashboard_gz,sizeof(dashboard_gz));
   });
   server.on("/api/status", HTTP_GET, [] {
     // A slow HTTP header can outlast a UART status interval. Consume any
@@ -767,6 +781,11 @@ void setup() {
     return;
   }
   WiFi.persistent(false);
+  WiFi.onEvent([](arduino_event_t* event){
+    if(event->event_id==ARDUINO_EVENT_WIFI_STA_GOT_IP)stationQuality.acquired();
+    if(event->event_id==ARDUINO_EVENT_WIFI_STA_DISCONNECTED)
+      stationQuality.disconnected(millis(),event->event_info.wifi_sta_disconnected.reason);
+  });
   WiFi.setAutoReconnect(false);
   WiFi.setHostname(kLocalHostname);
   loadStationSettings();
