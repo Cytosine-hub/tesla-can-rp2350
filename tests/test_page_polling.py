@@ -1,0 +1,152 @@
+"""Visible-page polling must bound load and preserve the independent 500ms status path."""
+from pathlib import Path
+import subprocess
+import unittest
+ROOT=Path(__file__).resolve().parents[1]
+class PagePollingTests(unittest.TestCase):
+    def test_status_gap_expiry_and_recovery(self):
+        page=(ROOT/'web/index.html').read_text()
+        source=page[page.index('// Status polling stays independent'):page.index('function screenRequests(')]
+        harness=r'''
+const assert=require('node:assert/strict'),document={hidden:false};
+const activeScreen='home',firmwareTransfer=false,busy=false,maintenanceBusy=false;
+let fresh=false,current=null,shown=null,disabled=true;
+const homeSync=null,homeStatus=()=>{},syncHome=()=>{};
+const badge={},$=()=>badge,setText=(id,value)=>badge.text=value;
+const renderOverview=s=>{shown=s},controls=()=>disabled=!fresh;
+function render(s){current=s;fresh=s.linked;renderOverview(s);controls()}
+const timers=new Map();
+function setTimeout(callback,ms){timers.set(callback,ms);return callback}
+function clearTimeout(id){timers.delete(id)}
+const live={linked:true,status_age_ms:350,speed_kph:45,buses:[]};
+let next=live;
+async function fetch(){
+ if(!next)throw Error('temporary network failure');
+ return {ok:true,json:async()=>next};
+}
+'''
+        cases=r'''
+(async()=>{
+ await pollStatus();assert(fresh&&!disabled);assert.equal(timers.get(statusExpiry),1150);
+ next=null;await pollStatus();
+ assert.equal(shown,live);assert(disabled);assert.equal(badge.text,'正在重连');
+ const first=statusExpiry;next=live;await pollStatus();
+ assert(!timers.has(first));assert.equal(statusFailures,0);assert(fresh&&!disabled);
+ next=null;await pollStatus();await pollStatus();assert.equal(badge.text,'C3 无响应');
+ const expire=statusExpiry;timers.delete(expire);expire();
+ assert(shown.unavailable&&!shown.linked&&disabled);
+ next={linked:false,buses:[]};await pollStatus();assert.equal(shown,next);
+ assert.equal(statusExpiry,null);assert.equal(timers.size,0);assert(disabled);
+ next=live;await pollStatus();assert(fresh&&!disabled);assert.equal(statusFailures,0);
+})().catch(e=>{console.error(e);process.exitCode=1});
+'''
+        subprocess.run(['node','-e',harness+source+cases],check=True)
+
+    def test_visibility_scoping_concurrency_and_status_independence(self):
+        page=(ROOT/'web/index.html').read_text()
+        source=page[page.index('// Home configuration is'):page.index("$('profile').addEventListener")]
+        harness=r'''
+const assert=require('node:assert/strict');
+let instrument=false,boot=10,linked=true,failBusiness=0,failSchema=0;
+let businessSchema=null,businessCurrent=null,systemState=null;
+const businessControls=()=>{},silentControls=()=>{},renderQuickControls=()=>{};
+async function loadBusinessSchema(signal){
+ requests.push('/api/business/schema');
+ if(!signal.aborted && !failSchema)businessSchema={};
+}
+const document={hidden:false,documentElement:{classList:{contains:s=>s==='instrument'&&instrument}}};
+let activeScreen='home',firmwareTransfer=false,busy=false,maintenanceBusy=false;
+let fresh=true,businessFresh=true,advancedFresh=true,researchFresh=true,bleFresh=true;
+let advancedSchema={},loadAdvancedSchema=async()=>{};
+let current={capture:true},showS3xy=false,networkGuideChecked=true,telemetryAt=0,otaCheckedBoot=null;
+const detailDefinitions=[{id:'nag',sections:[{rows:[{domain:'advanced'}]}]}],telemetryScreens=new Set(['feature-preheat']);
+const rendered=[],requests=[],fields=new Map();
+const $=id=>{if(!fields.has(id))fields.set(id,{hidden:true});return fields.get(id)};
+const setText=()=>{},controls=()=>{};
+function render(state){current=state;fresh=state.linked;rendered.push('status');}
+const renderOverview=()=>{},renderBusiness=s=>{businessCurrent=s;businessFresh=true;rendered.push('business')},renderAdvanced=()=>rendered.push('advanced');
+const renderButtons=()=>{},renderResearch=()=>rendered.push('research'),renderSystem=()=>rendered.push('system'),renderFrames=()=>rendered.push('frames');
+const refreshOta=async()=>rendered.push('ota'),refreshWiFi=async()=>rendered.push('wifi'),refreshHotspot=async()=>{};
+const loadDetailTelemetry=async()=>rendered.push('telemetry');
+let waitingResearch=null,waitingStatus=null;
+async function fetch(path,options){
+ requests.push(path);
+ assert.equal(options.headers?.['X-Dashboard-Screen'],activeScreen==='home'&&(path==='/api/status'&&instrument||path==='/api/business')?'home':undefined);
+ assert.equal(options.headers?.['X-Dashboard-Compact'],path==='/api/status'&&activeScreen==='home'?'1':undefined);
+ if(path==='/api/business'&&failBusiness>0){--failBusiness;throw Error('busy')}
+ if((path==='/api/research'&&waitingResearch)||(path==='/api/status'&&waitingStatus)){
+  return new Promise((resolve,reject)=>{
+   options.signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true});
+   const done=()=>resolve({ok:true,json:async()=>({capture:true})});
+   if(path==='/api/research')waitingResearch=done;else waitingStatus=done;
+  });
+ }
+ return {ok:true,json:async()=>({capture:true,supported:true,linked,boot_id:boot,buses:[],settings:{preview_mask:7}})};
+}
+'''
+        cases=r'''
+(async()=>{
+assert.deepEqual(screenRequests('home'),[]);
+assert.deepEqual(screenRequests('wireless'),[]);
+assert(screenRequests('can').includes('/api/business')); // Needed for the associated vehicle label.
+assert.deepEqual(screenRequests('settings'),['/api/business']);
+assert.deepEqual(screenRequests('capture'),['/api/research']);
+assert(screenRequests('feature-nag').includes('/api/advanced'));
+assert(!screenRequests('feature-preheat').includes('/api/advanced'));
+const settle=()=>new Promise(r=>setImmediate(r));
+await poll();assert.deepEqual(requests,[]);
+await pollStatus();await settle();
+assert.deepEqual(requests,['/api/status','/api/business','/api/system/rp','/api/business/schema']);requests.length=0;
+instrument=true;
+for(let i=0;i<120;i++){await pollStatus();if(i%4===0)await poll();}
+assert.deepEqual(requests,Array(120).fill('/api/status'));requests.length=0;
+busy=true;await pollStatus();busy=false;
+assert.deepEqual(requests,['/api/status']);requests.length=0;
+// A reboot invalidates old controls. Only failed resources retry, with a limit.
+boot++;failBusiness=1;await pollStatus();await settle();
+assert(!businessFresh && !businessCurrent);
+assert.deepEqual(requests,['/api/status','/api/business','/api/system/rp']);requests.length=0;
+await pollStatus();assert.deepEqual(requests,['/api/status']);requests.length=0;
+homeSync.after=0;await pollStatus();await settle();
+assert.deepEqual(requests,['/api/status','/api/business']);assert(businessFresh);requests.length=0;
+const last=businessCurrent;
+recheckHomeSwitches();failBusiness=10;
+for(let i=0;i<10;i++){homeSync.after=0;await pollStatus();await settle();}
+assert.equal(requests.filter(path=>path==='/api/business').length,3);
+assert(!businessFresh);assert.equal(businessCurrent,last);requests.length=0;
+linked=false;await pollStatus();await pollStatus();await settle();
+assert.deepEqual(requests,['/api/status','/api/status']);requests.length=0;
+linked=true;failBusiness=0;businessSchema=null;failSchema=1;
+await pollStatus();await settle();
+assert.deepEqual(requests,['/api/status','/api/business','/api/system/rp','/api/business/schema']);requests.length=0;
+failSchema=0;homeSync.after=0;await pollStatus();await settle();
+assert.deepEqual(requests,['/api/status','/api/business/schema']);requests.length=0;
+activeScreen='devices';await pollStatus();activeScreen='home';instrument=false;requests.length=0;
+document.hidden=true;pageVisibilityChanged();await pollStatus();await poll();refreshVisiblePage();
+assert.equal(requests.length,0);assert.equal(fresh,false);
+document.hidden=false;pageVisibilityChanged();await new Promise(r=>setTimeout(r,10));
+assert(requests.includes('/api/status'));assert(requests.includes('/api/business'));requests.length=0;
+// A slow research request cannot serialize/block the separate speed read.
+activeScreen='capture';waitingResearch=true;const slow=poll();
+await pollStatus();assert(requests.includes('/api/status'));assert.equal(polling,true);
+await poll();assert.equal(requests.filter(p=>p==='/api/research').length,1);
+waitingResearch();await slow;assert(requests.includes('/api/frames'));waitingResearch=null;requests.length=0;
+// Hiding during a request cancels it and prevents further reads/rendering.
+waitingStatus=true;const status=pollStatus();const count=rendered.length;
+document.hidden=true;pageVisibilityChanged();await status;
+assert.equal(rendered.length,count);assert.equal(statusReading,false);requests.length=0;
+await poll();assert.equal(requests.length,0);waitingStatus=null;
+document.hidden=false;firmwareTransfer=true;await pollStatus();await poll();assert.equal(requests.length,0);
+})().catch(e=>{console.error(e);process.exitCode=1});
+'''
+        subprocess.run(['node','-e',harness+source+cases],check=True)
+
+    def test_supplemental_fields_do_not_duplicate_focused_controls(self):
+        page=(ROOT/'web/index.html').read_text()
+        definitions=page[page.index('const switches ='):page.index('const detailControls =')]
+        subprocess.run(['node','-e',"const assert=require('node:assert/strict');"+definitions+'''
+const business=focusedFieldKeys('business'),advanced=focusedFieldKeys('advanced');
+assert(business.has('tlssc_highway'));assert(!business.has('vehicle'));
+assert(advanced.has('input_enabled'));assert(!advanced.has('vehicle'));
+assert(!business.has('input_enabled'));assert(!advanced.has('tlssc_highway'));
+'''],check=True)

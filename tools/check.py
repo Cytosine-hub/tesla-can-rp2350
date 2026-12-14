@@ -16,6 +16,9 @@ for dependency in manifest['dependencies']:
         if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
             raise SystemExit(f'Vendored source changed: {path}')
 print('Pinned upstream hashes verified', flush=True)
+run(sys.executable, 'tools/generate_business_fields.py', '--check')
+run(sys.executable, 'tools/generate_advanced_fields.py', '--check')
+run(sys.executable, 'tools/audit_upstream.py')
 run('cmake', '-S', '.', '-B', 'build-host', '-DCMAKE_BUILD_TYPE=Debug')
 run('cmake', '--build', 'build-host', '--parallel', '4')
 run('ctest', '--test-dir', 'build-host', '--output-on-failure')

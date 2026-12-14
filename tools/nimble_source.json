@@ -1,0 +1,8 @@
+{
+  "version": "2.3.6",
+  "url": "https://codeload.github.com/h2zero/NimBLE-Arduino/tar.gz/refs/tags/2.3.6",
+  "archive": "NimBLE-Arduino-2.3.6.tar.gz",
+  "sha256": "a587d8f28e07a86f3d36465091b94fd4e3375d0045f0ed496538175a11a46b19",
+  "license": "Apache-2.0",
+  "commit": "dfb4ac561a06797081be9e752902a6582e7f029e"
+}

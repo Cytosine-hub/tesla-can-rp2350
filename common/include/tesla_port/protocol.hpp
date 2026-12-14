@@ -9,7 +9,8 @@ constexpr uint8_t kProtocolVersion = 1;
 constexpr size_t kMaxPayload = 256;
 constexpr size_t kRawCapacity = 6 + kMaxPayload + 4;
 constexpr size_t kWireCapacity = kRawCapacity + kRawCapacity / 254 + 2;
-enum class PacketType : uint8_t { Status = 1, Command = 2, Result = 3, Frame = 4 };
+enum class PacketType : uint8_t { Status = 1, Command = 2, Result = 3, Frame = 4, LinkDiagnostics = 5, FeaturePreview = 6,
+                                BusinessSnapshot = 7, BusinessConfig = 8, BusinessAction = 9, AdvancedConfig = 10, AdvancedSnapshot = 11, ResearchCommand = 12, ResearchData = 13, SystemCommand = 14, SystemState = 15, FullFrame = 16, UpdateCommand = 17, UpdateState = 18, Telemetry = 19 };
 struct Packet {
   PacketType type = PacketType::Status;
   uint16_t sequence = 0;
@@ -17,11 +18,19 @@ struct Packet {
   uint8_t payload[kMaxPayload]{};
 };
 inline uint32_t crc32(const uint8_t* bytes, size_t size) {
+  // Reflected IEEE CRC32, four bits per lookup. The 64-byte table is shared
+  // by serial framing and persisted settings, including the old v1 records.
+  static constexpr uint32_t table[16]={
+    0x00000000u,0x1db71064u,0x3b6e20c8u,0x26d930acu,
+    0x76dc4190u,0x6b6b51f4u,0x4db26158u,0x5005713cu,
+    0xedb88320u,0xf00f9344u,0xd6d6a3e8u,0xcb61b38cu,
+    0x9b64c2b0u,0x86d3d2d4u,0xa00ae278u,0xbdbdf21cu
+  };
   uint32_t crc = 0xffffffffu;
   for (size_t i = 0; i < size; ++i) {
     crc ^= bytes[i];
-    for (unsigned bit = 0; bit < 8; ++bit)
-      crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+    crc = (crc >> 4) ^ table[crc & 15u];
+    crc = (crc >> 4) ^ table[crc & 15u];
   }
   return ~crc;
 }
@@ -86,7 +95,7 @@ class Decoder {
         raw[written++] = 0;
       }
     }
-    if (written < 10 || raw[0] != kProtocolVersion || raw[1] < 1 || raw[1] > 4)
+    if (written < 10 || raw[0] != kProtocolVersion || raw[1] < 1 || raw[1] > 19)
       return bad();
     const uint16_t payloadSize = get16(raw + 4);
     if (payloadSize > kMaxPayload || written != size_t(payloadSize) + 10) return bad();

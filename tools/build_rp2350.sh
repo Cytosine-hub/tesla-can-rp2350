@@ -18,8 +18,10 @@ if [ -n "${PICO_TOOLCHAIN_PATH:-}" ]; then
 elif [ -d "$LOCAL_ARM" ]; then
   set -- "$@" -DPICO_TOOLCHAIN_PATH="$LOCAL_ARM"
 fi
-cmake -S "$PROJECT_ROOT/firmware/rp2350" -B "$PROJECT_ROOT/build-rp2350" "$@"
-cmake --build "$PROJECT_ROOT/build-rp2350" --parallel 4
-mkdir -p "$PROJECT_ROOT/dist/rp2350"
-cp "$PROJECT_ROOT/build-rp2350/tesla_can_rp2350.uf2" "$PROJECT_ROOT/dist/rp2350/"
-cp "$PROJECT_ROOT/build-rp2350/tesla_can_rp2350.elf" "$PROJECT_ROOT/dist/rp2350/"
+RP_BUILD_DIR="$PROJECT_ROOT/${PORT_RP_BUILD_DIR:-build-rp2350}"
+RP_DIST_DIR="$PROJECT_ROOT/${PORT_RP_DIST_DIR:-dist/rp2350}"
+cmake -S "$PROJECT_ROOT/firmware/rp2350" -B "$RP_BUILD_DIR" "$@"
+cmake --build "$RP_BUILD_DIR" --parallel 4
+mkdir -p "$RP_DIST_DIR"
+cp "$RP_BUILD_DIR/tesla_can_rp2350.uf2" "$RP_DIST_DIR/"
+cp "$RP_BUILD_DIR/tesla_can_rp2350.elf" "$RP_DIST_DIR/"

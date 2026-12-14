@@ -1,12 +1,9 @@
-# Project instructions
-
-- This repository is the RP2350 + ESP32-C3 port. Do not modify the adjacent Auto-KVM project or flash its active devices.
-- Read README.md and docs/PORTING.md before extending firmware. Report implemented versus hardware-validated functionality separately.
-- Default CAN mode is real silent mode (`gpio_tx = -1`); the physical transceiver TXD remains high. A no-transmit application is not automatically a silent CAN controller.
-- Core1 owns all can2040 calls and CAN IRQs. Core0 owns USB/UART, decoding and dashboards. No flash erase/write or blocking web/serial operation on the CAN core.
-- Keep commands bounded, CRC-protected and acknowledged. No arbitrary CAN write endpoint. Fixed synthetic test frames require the bench jumper and explicit Bench mode.
-- Never claim 0.1 implements the upstream's active EAP/FSD functions. Track each feature in docs/PORTING.md, including known driver limitations.
-- Keep vendored files byte-identical. Record the upstream commit and hash in third_party/manifest.json; put adaptations in common/ or firmware/.
-- Run `python3 tools/check.py`; cross-compile affected firmware with the scripts in tools/. No hardware flashing is needed for offline changes.
-- Keep credentials out of source control. Wi-Fi AP passwords are generated per device and printed only to its local USB console.
-- Use branch prefix `codex/` for new development branches.
+# 项目说明
+- 扩展固件前先阅读 [README.md](README.md) 和 [移植说明](docs/PORTING.md)。分别报告已实现的功能和已在硬件上验证的功能。
+- 空白配置下静默测试默认关闭。重启恢复保存的模式。静默测试开启时，CAN 处于真静默模式（`gpio_tx = -1`），实体收发器的 TXD 保持高电平。
+- Core1 独占所有 can2040 调用和 CAN 中断。Core0 负责 USB/UART、解码和管理页。处理 CAN 的核不得擦写 Flash，也不得执行阻塞式的网页或串口操作。
+- 命令须有明确上限、经过 CRC 校验并返回回执。
+- 第三方文件须与上游版本逐字节一致。在 `third_party/manifest.json` 记录上游提交和哈希值，把项目适配代码放在 `common/` 或 `firmware/`。
+- 运行 `python3 tools/check.py`，使用 `tools/` 中的脚本交叉编译受影响的固件。离线更改无需刷写硬件。
+- 用户设置的凭据不得纳入版本控制。按用户要求，首次引导使用公开初始热点 `TCAN` / `admin123456`，要求修改密码后才能配置 STA。用户设置的热点密码只在该设备的本地 USB 控制台打印。
+- 新建开发分支时使用 `codex/` 前缀。

@@ -1,0 +1,8 @@
+{
+  "version": [1, 0],
+  "unpartitioned": {"families": ["absolute"], "permissions": {"secure": "rw", "nonsecure": "r", "bootloader": "rw"}},
+  "partitions": [
+    {"name": "TeslaPort A", "id": 0, "start": "8K", "size": "1984K", "families": ["rp2350-arm-s"], "permissions": {"secure": "rw", "nonsecure": "r", "bootloader": "rw"}},
+    {"name": "TeslaPort B", "id": 0, "start": "2048K", "size": "1984K", "families": ["rp2350-arm-s"], "permissions": {"secure": "rw", "nonsecure": "r", "bootloader": "rw"}, "link": ["a", 0]}
+  ]
+}

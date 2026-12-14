@@ -2,6 +2,7 @@
 set -eu
 PROJECT_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 export PLATFORMIO_CORE_DIR="${PLATFORMIO_CORE_DIR:-$PROJECT_ROOT/.deps/platformio}"
+python3 "$PROJECT_ROOT/tools/fetch_nimble.py"
 if [ -x "$PROJECT_ROOT/.venv/bin/pio" ]; then
   PORT_PIO="$PROJECT_ROOT/.venv/bin/pio"
 else
@@ -22,3 +23,5 @@ cd "$PROJECT_ROOT/firmware/esp32-c3"
   0x8000 "$PROJECT_ROOT/dist/esp32-c3/partitions.bin" \
   0xe000 "$PROJECT_ROOT/dist/esp32-c3/boot_app0.bin" \
   0x10000 "$PROJECT_ROOT/dist/esp32-c3/firmware.bin"
+
+python3 "$PROJECT_ROOT/tools/firmware_package.py" "$PROJECT_ROOT/dist/esp32-c3/firmware.bin" --target c3 --output "$PROJECT_ROOT/dist/esp32-c3/tesla_port_c3.tpfw"

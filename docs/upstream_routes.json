@@ -1,0 +1,862 @@
+{
+  "commit": "81a42103e8dd2ee600f27ff3ecd1ac542802a029",
+  "web_api_sha256": "5efb9766d96c509a2490c10598dfe7d4e7b5641a91ab1c5fd7b61898946e60ba",
+  "count": 122,
+  "scope": "software implementation or explicit platform replacement; no vehicle validation implied",
+  "routes": [
+    {
+      "path": "/",
+      "method": "HTTP_GET",
+      "handler": "httpRoot",
+      "status": "replaced",
+      "port": "web/index.html 离线中文页面和系统字体；不依赖P4资源包"
+    },
+    {
+      "path": "/apple-touch-icon.png",
+      "method": "HTTP_GET",
+      "handler": "httpAppleTouchIcon",
+      "status": "replaced",
+      "port": "web/index.html 离线中文页面和系统字体；不依赖P4资源包"
+    },
+    {
+      "path": "/fonts/geist-lab.woff2",
+      "method": "HTTP_GET",
+      "handler": "httpLabGeistFont",
+      "status": "replaced",
+      "port": "web/index.html 离线中文页面和系统字体；不依赖P4资源包"
+    },
+    {
+      "path": "/fonts/geist-mono-lab.woff2",
+      "method": "HTTP_GET",
+      "handler": "httpLabGeistMonoFont",
+      "status": "replaced",
+      "port": "web/index.html 离线中文页面和系统字体；不依赖P4资源包"
+    },
+    {
+      "path": "/api/profile/status",
+      "method": "HTTP_GET",
+      "handler": "httpProfileStatus",
+      "status": "implemented",
+      "port": "/api/business 的 vehicle/turn/bus_a/bus_b/bus_extra；/api/status 解码配置"
+    },
+    {
+      "path": "/api/profile/select",
+      "method": "HTTP_POST",
+      "handler": "httpProfileSelect",
+      "status": "implemented",
+      "port": "/api/business 的 vehicle/turn/bus_a/bus_b/bus_extra；/api/status 解码配置"
+    },
+    {
+      "path": "/api/system/factory-reset",
+      "method": "HTTP_POST",
+      "handler": "httpFactoryReset",
+      "status": "implemented",
+      "port": "C3 /api/system/c3 op3：清BLE后清设置并重启"
+    },
+    {
+      "path": "/api/system/reset-nvs-keep-ble",
+      "method": "HTTP_POST",
+      "handler": "httpResetNvsPreserveS3xyBle",
+      "status": "implemented",
+      "port": "C3 /api/system/c3 op2：清配置保留BLE身份/映射/名称"
+    },
+    {
+      "path": "/api/system/reboot",
+      "method": "HTTP_POST",
+      "handler": "httpRebootP4Can",
+      "status": "implemented",
+      "port": "/api/system/rp op3 和 /api/system/c3 op1 分板重启"
+    },
+    {
+      "path": "/api/system/can-gpio",
+      "method": "HTTP_GET",
+      "handler": "httpCanGpioStatus",
+      "status": "replaced",
+      "port": "GET /api/system/rp 实际引脚；编译期 board_config.hpp 替代P4动态GPIO"
+    },
+    {
+      "path": "/api/system/can-gpio",
+      "method": "HTTP_POST",
+      "handler": "httpCanGpioSet",
+      "status": "replaced",
+      "port": "GET /api/system/rp 实际引脚；编译期 board_config.hpp 替代P4动态GPIO"
+    },
+    {
+      "path": "/api/wifi/status",
+      "method": "HTTP_GET",
+      "handler": "httpWifiStatus",
+      "status": "implemented",
+      "port": "C3 /api/wifi；STA启动关闭，AP保留，密码只写入不回显"
+    },
+    {
+      "path": "/api/wifi/apply",
+      "method": "HTTP_POST",
+      "handler": "httpWifiApply",
+      "status": "implemented",
+      "port": "C3 /api/wifi；STA启动关闭，AP保留，密码只写入不回显"
+    },
+    {
+      "path": "/api/ota/status",
+      "method": "HTTP_GET",
+      "handler": "httpOtaStatus",
+      "status": "replaced",
+      "port": "C3 /api/update/arm、/api/update、/api/update/rollback；两板TPFW包，RP ROM A/B、C3备用应用分区"
+    },
+    {
+      "path": "/update",
+      "method": "HTTP_POST",
+      "handler": "httpOtaFinish",
+      "status": "replaced",
+      "port": "C3 /api/update/arm、/api/update、/api/update/rollback；两板TPFW包，RP ROM A/B、C3备用应用分区"
+    },
+    {
+      "path": "/api/lighting/stats",
+      "method": "HTTP_GET",
+      "handler": "httpLightingStats",
+      "status": "implemented",
+      "port": "LightingPreview、Business 灯光/刹车模式；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/lighting/update",
+      "method": "HTTP_POST",
+      "handler": "httpLightingUpdate",
+      "status": "implemented",
+      "port": "LightingPreview、Business 灯光/刹车模式；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/service-mode/stats",
+      "method": "HTTP_GET",
+      "handler": "httpServiceSettingsStats",
+      "status": "implemented",
+      "port": "SettingsPolicy331设置恢复 + /api/action17 ServiceEnter339（新鲜P挡门控）；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/service-mode/enter",
+      "method": "HTTP_POST",
+      "handler": "httpServiceSettingsEnter",
+      "status": "implemented",
+      "port": "SettingsPolicy331设置恢复 + /api/action17 ServiceEnter339（新鲜P挡门控）；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/service-mode/restore",
+      "method": "HTTP_POST",
+      "handler": "httpServiceSettingsRestore",
+      "status": "implemented",
+      "port": "SettingsPolicy331设置恢复 + /api/action17 ServiceEnter339（新鲜P挡门控）；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/smartshift/stats",
+      "method": "HTTP_GET",
+      "handler": "httpGearShiftStatus",
+      "status": "implemented",
+      "port": "ShiftPreview，V12/V13/V14、方向盘/刹车代次/雷达建议门控；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/smartshift/update",
+      "method": "HTTP_POST",
+      "handler": "httpGearShiftConfig",
+      "status": "implemented",
+      "port": "ShiftPreview，V12/V13/V14、方向盘/刹车代次/雷达建议门控；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/fsd/stats",
+      "method": "HTTP_GET",
+      "handler": "httpFsdSettingsStats",
+      "status": "implemented",
+      "port": "TLSSC唯一MUX0合成及FsdValue/SuspendAp；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/fsd/update",
+      "method": "HTTP_POST",
+      "handler": "httpFsdSettingsUpdate",
+      "status": "implemented",
+      "port": "TLSSC唯一MUX0合成及FsdValue/SuspendAp；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/snapshot",
+      "method": "HTTP_GET",
+      "handler": "httpSnapshot",
+      "status": "replaced",
+      "port": "/api/business、/api/advanced、/api/telemetry 两页，按generation及数据年龄查看；Research Snapshot导出"
+    },
+    {
+      "path": "/api/nag/config",
+      "method": "HTTP_GET",
+      "handler": "httpNagConfig",
+      "status": "replaced",
+      "port": "Business Torque A/B/C/H 与Advanced H/固定370数值/右滚轮；禁止任意CAN ID/字节选择器；/api/system/rp op6清计数"
+    },
+    {
+      "path": "/api/nag/stats",
+      "method": "HTTP_GET",
+      "handler": "httpNagStats",
+      "status": "replaced",
+      "port": "Business Torque A/B/C/H 与Advanced H/固定370数值/右滚轮；禁止任意CAN ID/字节选择器；/api/system/rp op6清计数"
+    },
+    {
+      "path": "/api/nag/mode",
+      "method": "HTTP_POST",
+      "handler": "httpNagSetMode",
+      "status": "replaced",
+      "port": "Business Torque A/B/C/H 与Advanced H/固定370数值/右滚轮；禁止任意CAN ID/字节选择器；/api/system/rp op6清计数"
+    },
+    {
+      "path": "/api/nag/h-variant",
+      "method": "HTTP_POST",
+      "handler": "httpNagSetHumanVariant",
+      "status": "retired",
+      "port": "上游返回410，保留退役语义，不复活旧Mode H变体"
+    },
+    {
+      "path": "/api/nag/update",
+      "method": "HTTP_POST",
+      "handler": "httpNagUpdate",
+      "status": "replaced",
+      "port": "Business Torque A/B/C/H 与Advanced H/固定370数值/右滚轮；禁止任意CAN ID/字节选择器；/api/system/rp op6清计数"
+    },
+    {
+      "path": "/api/nag/reset",
+      "method": "HTTP_POST",
+      "handler": "httpNagReset",
+      "status": "replaced",
+      "port": "Business Torque A/B/C/H 与Advanced H/固定370数值/右滚轮；禁止任意CAN ID/字节选择器；/api/system/rp op6清计数"
+    },
+    {
+      "path": "/api/driver-monitoring/config",
+      "method": "HTTP_GET",
+      "handler": "httpDriverMonitoringControlConfig",
+      "status": "implemented",
+      "port": "FramePolicyComposer DMS + R79 MUX1组合；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/driver-monitoring/config",
+      "method": "HTTP_POST",
+      "handler": "httpDriverMonitoringControlUpdate",
+      "status": "implemented",
+      "port": "FramePolicyComposer DMS + R79 MUX1组合；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/continuous-ap/config",
+      "method": "HTTP_GET",
+      "handler": "httpContinuousApControlConfig",
+      "status": "implemented",
+      "port": "ContinuousApPreview，按下/释放、模板、批次和所有权；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/continuous-ap/config",
+      "method": "HTTP_POST",
+      "handler": "httpContinuousApControlUpdate",
+      "status": "implemented",
+      "port": "ContinuousApPreview，按下/释放、模板、批次和所有权；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/isa-suppression/config",
+      "method": "HTTP_GET",
+      "handler": "httpIsaSuppressionControlConfig",
+      "status": "implemented",
+      "port": "FramePolicyComposer ISA与TSL9共享计数/校验；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/isa-suppression/config",
+      "method": "HTTP_POST",
+      "handler": "httpIsaSuppressionControlUpdate",
+      "status": "implemented",
+      "port": "FramePolicyComposer ISA与TSL9共享计数/校验；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/summon/stats",
+      "method": "HTTP_GET",
+      "handler": "httpSummonStats",
+      "status": "implemented",
+      "port": "R79/Summon/TLSSC状态及迟滞门控；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/summon/tlssc-enable",
+      "method": "HTTP_POST",
+      "handler": "httpSummonTlsscEnable",
+      "status": "implemented",
+      "port": "R79/Summon/TLSSC状态及迟滞门控；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/summon/tlssc-disable",
+      "method": "HTTP_POST",
+      "handler": "httpSummonTlsscDisable",
+      "status": "implemented",
+      "port": "R79/Summon/TLSSC状态及迟滞门控；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/summon/tlssc-highway-gate",
+      "method": "HTTP_POST",
+      "handler": "httpSummonTlsscHighwayGate",
+      "status": "implemented",
+      "port": "R79/Summon/TLSSC状态及迟滞门控；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/summon/tlssc-noa-block",
+      "method": "HTTP_POST",
+      "handler": "httpSummonTlsscNoaBlock",
+      "status": "implemented",
+      "port": "R79/Summon/TLSSC状态及迟滞门控；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/blinkA/stats",
+      "method": "HTTP_GET",
+      "handler": "httpBlinkAStats",
+      "status": "implemented",
+      "port": "Business BlinkDelay/Stabilize/AutoBlinker + Advanced BlinkerTxMode；单次/脉冲/按下释放"
+    },
+    {
+      "path": "/api/blinkA/enable",
+      "method": "HTTP_POST",
+      "handler": "httpBlinkAEnable",
+      "status": "implemented",
+      "port": "Business BlinkDelay/Stabilize/AutoBlinker + Advanced BlinkerTxMode；单次/脉冲/按下释放"
+    },
+    {
+      "path": "/api/blinkA/disable",
+      "method": "HTTP_POST",
+      "handler": "httpBlinkADisable",
+      "status": "implemented",
+      "port": "Business BlinkDelay/Stabilize/AutoBlinker + Advanced BlinkerTxMode；单次/脉冲/按下释放"
+    },
+    {
+      "path": "/api/blinkA/delay",
+      "method": "HTTP_POST",
+      "handler": "httpBlinkADelay",
+      "status": "implemented",
+      "port": "Business BlinkDelay/Stabilize/AutoBlinker + Advanced BlinkerTxMode；单次/脉冲/按下释放"
+    },
+    {
+      "path": "/api/blinkA/timing",
+      "method": "HTTP_POST",
+      "handler": "httpBlinkATiming",
+      "status": "implemented",
+      "port": "Business BlinkDelay/Stabilize/AutoBlinker + Advanced BlinkerTxMode；单次/脉冲/按下释放"
+    },
+    {
+      "path": "/api/blinkA/tx-mode",
+      "method": "HTTP_POST",
+      "handler": "httpBlinkATxMode",
+      "status": "implemented",
+      "port": "Business BlinkDelay/Stabilize/AutoBlinker + Advanced BlinkerTxMode；单次/脉冲/按下释放"
+    },
+    {
+      "path": "/api/lab/driver-window/stats",
+      "method": "HTTP_GET",
+      "handler": "httpDriverWindowLabStats",
+      "status": "implemented",
+      "port": "Advanced Window + /api/action 18；YL 两帧模板/P挡/时效"
+    },
+    {
+      "path": "/api/lab/driver-window/open",
+      "method": "HTTP_POST",
+      "handler": "httpDriverWindowLabOpen",
+      "status": "implemented",
+      "port": "Advanced Window + /api/action 18；YL 两帧模板/P挡/时效"
+    },
+    {
+      "path": "/api/lab/summon-heartbeat/stats",
+      "method": "HTTP_GET",
+      "handler": "httpSummonHeartbeatOverrideStats",
+      "status": "implemented",
+      "port": "Advanced SummonHeartbeat/HeartbeatValue，确认召唤状态后统一3F8合成"
+    },
+    {
+      "path": "/api/lab/summon-heartbeat/update",
+      "method": "HTTP_POST",
+      "handler": "httpSummonHeartbeatOverrideUpdate",
+      "status": "implemented",
+      "port": "Advanced SummonHeartbeat/HeartbeatValue，确认召唤状态后统一3F8合成"
+    },
+    {
+      "path": "/api/features/status",
+      "method": "HTTP_GET",
+      "handler": "httpFeatureStatus",
+      "status": "implemented",
+      "port": "Business+Advanced 所有闭集开关，C3蓝牙独立授权；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/features/lab",
+      "method": "HTTP_POST",
+      "handler": "httpFeatureLab",
+      "status": "implemented",
+      "port": "Business+Advanced 所有闭集开关，C3蓝牙独立授权；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/features/preheat",
+      "method": "HTTP_POST",
+      "handler": "httpFeaturePreheat",
+      "status": "implemented",
+      "port": "Business+Advanced 所有闭集开关，C3蓝牙独立授权；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/preheat/stats",
+      "method": "HTTP_GET",
+      "handler": "httpPreheatStats",
+      "status": "implemented",
+      "port": "PreheatPreview082/347控制，Telemetry全部纯温控解码；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/preheat/set",
+      "method": "HTTP_POST",
+      "handler": "httpPreheatSet",
+      "status": "implemented",
+      "port": "PreheatPreview082/347控制，Telemetry全部纯温控解码；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/features/door-cancel",
+      "method": "HTTP_POST",
+      "handler": "httpFeatureDoorCancel",
+      "status": "implemented",
+      "port": "Business+Advanced 所有闭集开关，C3蓝牙独立授权；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/features/ap-drive-profile",
+      "method": "HTTP_POST",
+      "handler": "httpFeatureApDriveProfile",
+      "status": "implemented",
+      "port": "Business+Advanced 所有闭集开关，C3蓝牙独立授权；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/features/s3xy",
+      "method": "HTTP_POST",
+      "handler": "httpFeatureS3xy",
+      "status": "implemented",
+      "port": "Business+Advanced 所有闭集开关，C3蓝牙独立授权；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/das/stats",
+      "method": "HTTP_GET",
+      "handler": "httpDasTelemetryStats",
+      "status": "implemented",
+      "port": "/api/status DAS/AP/HO/NOA/速度及Research RAW；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/r79/stats",
+      "method": "HTTP_GET",
+      "handler": "httpR79Stats",
+      "status": "implemented",
+      "port": "R79模板/quiet时隙/截止/AP门控及Telemetry状态；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/r79/timing/status",
+      "method": "HTTP_GET",
+      "handler": "httpP4R79TimingStatus",
+      "status": "replaced",
+      "port": "/api/research 6模式 + /page + /segments + CSV；RP固定容量512 PRE/2048归档，报告覆盖/截断；时序区分预览/驱动接受，非ISR TX完成"
+    },
+    {
+      "path": "/api/r79/timing/start",
+      "method": "HTTP_POST",
+      "handler": "httpP4R79TimingStart",
+      "status": "replaced",
+      "port": "/api/research 6模式 + /page + /segments + CSV；RP固定容量512 PRE/2048归档，报告覆盖/截断；时序区分预览/驱动接受，非ISR TX完成"
+    },
+    {
+      "path": "/api/r79/timing/stop",
+      "method": "HTTP_POST",
+      "handler": "httpP4R79TimingStop",
+      "status": "replaced",
+      "port": "/api/research 6模式 + /page + /segments + CSV；RP固定容量512 PRE/2048归档，报告覆盖/截断；时序区分预览/驱动接受，非ISR TX完成"
+    },
+    {
+      "path": "/api/r79/timing/csv",
+      "method": "HTTP_GET",
+      "handler": "httpP4R79TimingCsv",
+      "status": "replaced",
+      "port": "/api/research 6模式 + /page + /segments + CSV；RP固定容量512 PRE/2048归档，报告覆盖/截断；时序区分预览/驱动接受，非ISR TX完成"
+    },
+    {
+      "path": "/api/r79/update",
+      "method": "HTTP_POST",
+      "handler": "httpR79Update",
+      "status": "implemented",
+      "port": "R79模板/quiet时隙/截止/AP门控及Telemetry状态；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/r79/ap-control/stats",
+      "method": "HTTP_GET",
+      "handler": "httpR79ApControlStats",
+      "status": "implemented",
+      "port": "R79模板/quiet时隙/截止/AP门控及Telemetry状态；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/r79/ap-control/update",
+      "method": "HTTP_POST",
+      "handler": "httpR79ApControlUpdate",
+      "status": "implemented",
+      "port": "R79模板/quiet时隙/截止/AP门控及Telemetry状态；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/nag/h-profile/stats",
+      "method": "HTTP_GET",
+      "handler": "httpNagHumanProfileStats",
+      "status": "implemented",
+      "port": "Advanced Mode H 主/内部参数、/api/telemetry 的H阶段；恢复默认参数重新应用配置"
+    },
+    {
+      "path": "/api/nag/h-profile/update",
+      "method": "HTTP_POST",
+      "handler": "httpNagHumanProfileUpdate",
+      "status": "implemented",
+      "port": "Advanced Mode H 主/内部参数、/api/telemetry 的H阶段；恢复默认参数重新应用配置"
+    },
+    {
+      "path": "/api/nag/h-profile/reset",
+      "method": "HTTP_POST",
+      "handler": "httpNagHumanProfileReset",
+      "status": "implemented",
+      "port": "Advanced Mode H 主/内部参数、/api/telemetry 的H阶段；恢复默认参数重新应用配置"
+    },
+    {
+      "path": "/api/ulc/stats",
+      "method": "HTTP_GET",
+      "handler": "httpUlcStats",
+      "status": "implemented",
+      "port": "FramePolicy ULC/Snooze、确认和门把手取消；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/ulc/update",
+      "method": "HTTP_POST",
+      "handler": "httpUlcUpdate",
+      "status": "implemented",
+      "port": "FramePolicy ULC/Snooze、确认和门把手取消；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/lab/auto-lane-change/stats",
+      "method": "HTTP_GET",
+      "handler": "httpAutoLaneChangeLabStats",
+      "status": "implemented",
+      "port": "FramePolicy ALC/OffHighway/BlindSpot；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/lab/auto-lane-change/update",
+      "method": "HTTP_POST",
+      "handler": "httpAutoLaneChangeLabUpdate",
+      "status": "implemented",
+      "port": "FramePolicy ALC/OffHighway/BlindSpot；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/vision-control/stats",
+      "method": "HTTP_GET",
+      "handler": "httpVisionControlStats",
+      "status": "implemented",
+      "port": "FramePolicy 视觉速度与共享字段组合；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/vision-control/update",
+      "method": "HTTP_POST",
+      "handler": "httpVisionControlUpdate",
+      "status": "implemented",
+      "port": "FramePolicy 视觉速度与共享字段组合；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/lab/vision-control/stats",
+      "method": "HTTP_GET",
+      "handler": "httpVisionControlStats",
+      "status": "implemented",
+      "port": "FramePolicy 视觉速度与共享字段组合；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/lab/vision-control/update",
+      "method": "HTTP_POST",
+      "handler": "httpVisionControlUpdate",
+      "status": "implemented",
+      "port": "FramePolicy 视觉速度与共享字段组合；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/country/stats",
+      "method": "HTTP_GET",
+      "handler": "httpCountryOverrideStats",
+      "status": "implemented",
+      "port": "FramePolicy 国家/区域；R79授权门控；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/country/update",
+      "method": "HTTP_POST",
+      "handler": "httpCountryOverrideUpdate",
+      "status": "implemented",
+      "port": "FramePolicy 国家/区域；R79授权门控；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/lab/country/stats",
+      "method": "HTTP_GET",
+      "handler": "httpCountryOverrideStats",
+      "status": "implemented",
+      "port": "FramePolicy 国家/区域；R79授权门控；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/lab/country/update",
+      "method": "HTTP_POST",
+      "handler": "httpCountryOverrideUpdate",
+      "status": "implemented",
+      "port": "FramePolicy 国家/区域；R79授权门控；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/researchcapture/stats",
+      "method": "HTTP_GET",
+      "handler": "httpResearchCaptureStats",
+      "status": "replaced",
+      "port": "/api/research 6模式 + /page + /segments + CSV；RP固定容量512 PRE/2048归档，报告覆盖/截断；时序区分预览/驱动接受，非ISR TX完成"
+    },
+    {
+      "path": "/api/researchcapture/start",
+      "method": "HTTP_POST",
+      "handler": "httpResearchCaptureStart",
+      "status": "replaced",
+      "port": "/api/research 6模式 + /page + /segments + CSV；RP固定容量512 PRE/2048归档，报告覆盖/截断；时序区分预览/驱动接受，非ISR TX完成"
+    },
+    {
+      "path": "/api/researchcapture/labels",
+      "method": "HTTP_POST",
+      "handler": "httpResearchCaptureLabels",
+      "status": "replaced",
+      "port": "/api/research 6模式 + /page + /segments + CSV；RP固定容量512 PRE/2048归档，报告覆盖/截断；时序区分预览/驱动接受，非ISR TX完成"
+    },
+    {
+      "path": "/api/researchcapture/config",
+      "method": "HTTP_POST",
+      "handler": "httpResearchCaptureConfig",
+      "status": "replaced",
+      "port": "/api/research 6模式 + /page + /segments + CSV；RP固定容量512 PRE/2048归档，报告覆盖/截断；时序区分预览/驱动接受，非ISR TX完成"
+    },
+    {
+      "path": "/api/researchcapture/mode",
+      "method": "HTTP_POST",
+      "handler": "httpResearchCaptureMode",
+      "status": "replaced",
+      "port": "/api/research 6模式 + /page + /segments + CSV；RP固定容量512 PRE/2048归档，报告覆盖/截断；时序区分预览/驱动接受，非ISR TX完成"
+    },
+    {
+      "path": "/api/researchcapture/reset",
+      "method": "HTTP_POST",
+      "handler": "httpResearchCaptureReset",
+      "status": "replaced",
+      "port": "/api/research 6模式 + /page + /segments + CSV；RP固定容量512 PRE/2048归档，报告覆盖/截断；时序区分预览/驱动接受，非ISR TX完成"
+    },
+    {
+      "path": "/api/researchcapture/log.csv",
+      "method": "HTTP_GET",
+      "handler": "httpResearchCaptureCsv",
+      "status": "replaced",
+      "port": "/api/research 6模式 + /page + /segments + CSV；RP固定容量512 PRE/2048归档，报告覆盖/截断；时序区分预览/驱动接受，非ISR TX完成"
+    },
+    {
+      "path": "/api/drivermonitor/stats",
+      "method": "HTTP_GET",
+      "handler": "httpDriverMonitorStats",
+      "status": "replaced",
+      "port": "/api/research 6模式 + /page + /segments + CSV；RP固定容量512 PRE/2048归档，报告覆盖/截断；时序区分预览/驱动接受，非ISR TX完成"
+    },
+    {
+      "path": "/api/drivermonitor/start",
+      "method": "HTTP_POST",
+      "handler": "httpDriverMonitorStart",
+      "status": "replaced",
+      "port": "/api/research 6模式 + /page + /segments + CSV；RP固定容量512 PRE/2048归档，报告覆盖/截断；时序区分预览/驱动接受，非ISR TX完成"
+    },
+    {
+      "path": "/api/drivermonitor/reset",
+      "method": "HTTP_POST",
+      "handler": "httpDriverMonitorReset",
+      "status": "replaced",
+      "port": "/api/research 6模式 + /page + /segments + CSV；RP固定容量512 PRE/2048归档，报告覆盖/截断；时序区分预览/驱动接受，非ISR TX完成"
+    },
+    {
+      "path": "/api/drivermonitor/log.csv",
+      "method": "HTTP_GET",
+      "handler": "httpDriverMonitorCsv",
+      "status": "replaced",
+      "port": "/api/research 6模式 + /page + /segments + CSV；RP固定容量512 PRE/2048归档，报告覆盖/截断；时序区分预览/驱动接受，非ISR TX完成"
+    },
+    {
+      "path": "/api/pedalmap/stats",
+      "method": "HTTP_GET",
+      "handler": "httpPedalMapStats",
+      "status": "implemented",
+      "port": "SettingsPolicy 踏板会话、AP优先级、/api/action2/10/19..21；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/pedalmap/set",
+      "method": "HTTP_POST",
+      "handler": "httpPedalMapSet",
+      "status": "implemented",
+      "port": "SettingsPolicy 踏板会话、AP优先级、/api/action2/10/19..21；/api/business 或 /api/advanced统一配置；功能默认关闭；静默测试开关关闭后可真实输出"
+    },
+    {
+      "path": "/api/system/stats",
+      "method": "HTTP_GET",
+      "handler": "httpSystemStats",
+      "status": "implemented",
+      "port": "/api/status、/api/system/rp、/api/system/c3"
+    },
+    {
+      "path": "/api/system/boot-capture.csv",
+      "method": "HTTP_GET",
+      "handler": "httpBootCaptureCsv",
+      "status": "replaced",
+      "port": "/api/system/boot 分页首次事件时间；RP阶段替代P4启动/硬启动任务"
+    },
+    {
+      "path": "/api/system/can-errors.json",
+      "method": "HTTP_GET",
+      "handler": "httpCanErrorsJson",
+      "status": "replaced",
+      "port": "/api/system/journal；真实parse/drop/epoch差分，非TWAI寄存器/error-passive/bus-off等价"
+    },
+    {
+      "path": "/api/system/cana-tx.csv",
+      "method": "HTTP_GET",
+      "handler": "httpCanATxTraceCsv",
+      "status": "replaced",
+      "port": "Research Timing 的驱动接受/拒绝及RX；无TWAI ISR级TX生命周期"
+    },
+    {
+      "path": "/api/system/canb-tx.csv",
+      "method": "HTTP_GET",
+      "handler": "httpCanBTxTraceCsv",
+      "status": "replaced",
+      "port": "Research Timing 的驱动接受/拒绝及RX；无TWAI ISR级TX生命周期"
+    },
+    {
+      "path": "/api/system/reset-stats",
+      "method": "HTTP_POST",
+      "handler": "httpResetRuntimeStats",
+      "status": "implemented",
+      "port": "/api/system/rp op6"
+    },
+    {
+      "path": "/api/system/reinit-can",
+      "method": "HTTP_POST",
+      "handler": "httpCanHardReinit",
+      "status": "implemented",
+      "port": "/api/system/rp op7；恢复真Silent"
+    },
+    {
+      "path": "/api/system/reset-settings",
+      "method": "HTTP_POST",
+      "handler": "httpResetFirmwareSettings",
+      "status": "implemented",
+      "port": "/api/system/rp op12 + C3 op2"
+    },
+    {
+      "path": "/api/s3xy/stats",
+      "method": "HTTP_GET",
+      "handler": "httpS3xyStats",
+      "status": "implemented",
+      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+    },
+    {
+      "path": "/api/s3xy/bluetooth-enable",
+      "method": "HTTP_POST",
+      "handler": "httpS3xyBluetoothEnable",
+      "status": "implemented",
+      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+    },
+    {
+      "path": "/api/s3xy/bluetooth-disable",
+      "method": "HTTP_POST",
+      "handler": "httpS3xyBluetoothDisable",
+      "status": "implemented",
+      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+    },
+    {
+      "path": "/api/s3xy/reset-all",
+      "method": "HTTP_POST",
+      "handler": "httpS3xyResetAllBluetooth",
+      "status": "implemented",
+      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+    },
+    {
+      "path": "/api/s3xy/scan",
+      "method": "HTTP_POST",
+      "handler": "httpS3xyScan",
+      "status": "implemented",
+      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+    },
+    {
+      "path": "/api/s3xy/pair",
+      "method": "HTTP_POST",
+      "handler": "httpS3xyPair",
+      "status": "implemented",
+      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+    },
+    {
+      "path": "/api/s3xy/device/connect",
+      "method": "HTTP_POST",
+      "handler": "httpS3xyDeviceConnect",
+      "status": "implemented",
+      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+    },
+    {
+      "path": "/api/s3xy/device/disconnect",
+      "method": "HTTP_POST",
+      "handler": "httpS3xyDeviceDisconnect",
+      "status": "implemented",
+      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+    },
+    {
+      "path": "/api/s3xy/device/forget",
+      "method": "HTTP_POST",
+      "handler": "httpS3xyDeviceForget",
+      "status": "implemented",
+      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+    },
+    {
+      "path": "/api/s3xy/device/handshake",
+      "method": "HTTP_POST",
+      "handler": "httpS3xyDeviceHandshake",
+      "status": "implemented",
+      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+    },
+    {
+      "path": "/api/s3xy/device/rename",
+      "method": "HTTP_POST",
+      "handler": "httpS3xyDeviceRename",
+      "status": "implemented",
+      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+    },
+    {
+      "path": "/api/s3xy/device/action",
+      "method": "HTTP_POST",
+      "handler": "httpS3xyDeviceAction",
+      "status": "implemented",
+      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+    },
+    {
+      "path": "/api/s3xy/device/auto",
+      "method": "HTTP_POST",
+      "handler": "httpS3xyDeviceAuto",
+      "status": "implemented",
+      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+    },
+    {
+      "path": "/api/s3xy/auto-enable",
+      "method": "HTTP_POST",
+      "handler": "httpS3xyAutoEnable",
+      "status": "implemented",
+      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+    },
+    {
+      "path": "/api/s3xy/auto-disable",
+      "method": "HTTP_POST",
+      "handler": "httpS3xyAutoDisable",
+      "status": "implemented",
+      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+    },
+    {
+      "path": "/api/s3xy/clear",
+      "method": "HTTP_POST",
+      "handler": "httpS3xyClear",
+      "status": "implemented",
+      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+    },
+    {
+      "path": "/api/s3xy/log.csv",
+      "method": "HTTP_GET",
+      "handler": "httpS3xyLogCsv",
+      "status": "implemented",
+      "port": "C3 /api/buttons、/api/buttons/log.csv；NimBLE worker 的扫描/加密ID/订阅/B6/重连/名称/自动/映射/清日志/重置"
+    }
+  ]
+}
