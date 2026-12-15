@@ -37,15 +37,16 @@ const rows=Object.fromEntries(qualityRows(device,100000));
 assert.equal(rows['主控状态'],'在线');
 assert.equal(rows['最近断开原因码'],'202');
 assert.equal(rows['本次诊断连接'],'未知');
-assert.ok(!('直连期间重试外部 Wi-Fi' in rows));
-Object.assign(device,{access_via:'ap',station_enabled:true,direct_retries:2,
- last_direct_retry_ms:1000,ap_departures:1,ap_last_departure_ms:700});
+assert.ok(!('自动连接 Wi-Fi 尝试次数' in rows));
+Object.assign(device,{access_via:'ap',station_enabled:true,station_retry_paused:true,
+ station_auto_attempts:2,last_station_auto_ms:1000,ap_departures:1,ap_last_departure_ms:700});
 const direct=Object.fromEntries(qualityRows(device,100000));
 assert.equal(direct['本次诊断连接'],'直连 C3 热点');
-assert.equal(direct['外部 Wi-Fi 自动连接'],'开');
-assert.ok(direct['直连期间重试外部 Wi-Fi'].startsWith('2 次'));
+assert.equal(direct['外部 Wi-Fi 自动连接'],'直连中 · 暂停重试');
+assert.ok(direct['自动连接 Wi-Fi 尝试次数'].startsWith('2 次'));
 assert.ok(direct['设备离开 C3 热点（含主动断开）'].startsWith('1 次'));
-device.access_via='sta';
+device.access_via='sta';device.station_retry_paused=false;
+assert.equal(Object.fromEntries(qualityRows(device,100000))['外部 Wi-Fi 自动连接'],'开');
 assert.equal(Object.fromEntries(qualityRows(device,100000))['本次诊断连接'],'通过外部 Wi-Fi');
 assert(rows['Wi-Fi 断开（含主动切换）'].includes(new Date(98000).toLocaleTimeString()));
 assert(!/hidden|123456|undefined|NaN/.test(JSON.stringify(rows)));

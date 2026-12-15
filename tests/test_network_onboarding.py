@@ -127,6 +127,8 @@ assert.match($('wifi-hotspot-state').textContent,/断开时会自动恢复/);
 renderWiFi({...connected,station_connected:false});
 assert.match($('wifi-hotspot-state').textContent,/192[.]168[.]4[.]1/);
 assert.equal($('wifi-access').hidden,true);
+renderWiFi({...connected,station_connected:false,station_enabled:true,station_retry_paused:true});
+assert.match($('wifi-state').textContent,/直连.*暂停.*手动/);
 renderWiFi(null);assert.equal($('network-guide').hidden,true);
 '''
         subprocess.run(['node','-e',harness+source+cases], check=True)

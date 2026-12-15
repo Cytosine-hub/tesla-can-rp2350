@@ -48,24 +48,30 @@ static bool localOrigin(){return origin;}
 static bool validHotspotName(const String& s){return s.size()>0&&s.size()<=32&&validUtf8Label(s.c_str(),s.size());}
 static bool parseNumber(const String& s,uint32_t& n){if(s!="0"&&s!="1")return false;n=s=="1";return true;}
 static constexpr int WL_CONNECTED=1,WIFI_OFF=0,WIFI_STA=1,WIFI_AP=2,WIFI_AP_STA=3,WIFI_SCAN_RUNNING=-1,WIFI_SCAN_FAILED=-2,WIFI_AUTH_OPEN=0;
+static constexpr int AP_HAS_CLIENT_BIT=4,ESP_OK=0;
+struct wifi_sta_list_t{int num;};
 struct {String toString(){return "172.20.10.2";}} address;
 struct {
  int connected=0,currentMode=WIFI_AP,starts=0,scanState=WIFI_SCAN_FAILED;
- int clients=0,clientChecks=0;
- int softAPgetStationNum(){++clientChecks;return clients;}
+ int clients=0,clientChecks=0,disconnects=0,scans=0;
+ bool delayedEvent=false,listFailed=false;
+ int getStatusBits(){return clients && !delayedEvent ? AP_HAS_CLIENT_BIT : 0;}
  String name;bool async=false;std::vector<String> found;
  int status(){return connected;}
  bool mode(int next){currentMode=next;return true;}
  void begin(const char* n,const char*){name=n;++starts;connected=0;}
- void disconnect(bool,bool){connected=0;}
+ void disconnect(bool,bool){++disconnects;connected=0;}
  auto localIP(){return address;}
  int scanComplete(){return scanState;}
  void scanDelete(){scanState=WIFI_SCAN_FAILED;}
- int scanNetworks(bool a,bool,bool,int){async=a;scanState=WIFI_SCAN_RUNNING;return scanState;}
+ int scanNetworks(bool a,bool,bool,int){++scans;async=a;scanState=WIFI_SCAN_RUNNING;return scanState;}
  String SSID(int i){return found.at(i);}
  int RSSI(int){return -55;}
  int encryptionType(int){return 3;}
 } WiFi;
+static int esp_wifi_ap_get_sta_list(wifi_sta_list_t* list){
+ ++WiFi.clientChecks;list->num=WiFi.clients;return WiFi.listFailed?-1:ESP_OK;
+}
 static void esp_wifi_scan_stop(){WiFi.scanState=WIFI_SCAN_FAILED;}
 struct {
  std::vector<std::pair<String,String>> form;int code=0;String response;
@@ -100,23 +106,52 @@ int main(){
  // A failed NVS write never applies the requested connection or forget.
  rejectWrite=true;op("forget","driver-a");assert(server.code==500 && stationProfiles.count==3);
  rejectWrite=false;
- // Retry once per minute with or without direct clients, even across millis wrap.
- now=UINT32_MAX-20000;WiFi.clients=1;connectStation(0);
- const int initial=WiFi.starts;
- for(int tick=1;tick<600;++tick){
+ // A direct client need not open the web page. No RF activity or driver
+ // list polling during a long session, even with two clients and millis wrap.
+ now=UINT32_MAX-20000;WiFi.clients=2;op("connect","driver-a");
+ const int initial=WiFi.starts,manualDisconnects=WiFi.disconnects;
+ tryAutomaticStation(1); // An automatic attempt at boot is gated too.
+ for(int tick=1;tick<=2400;++tick){
+   if(tick==1200)WiFi.clients=1;
    now+=100;serviceStationNetworks();
-   assert(WiFi.starts==initial && !WiFi.clientChecks);
+   assert(WiFi.starts==initial && !WiFi.clientChecks && !WiFi.scans && !stationAutoAttempts);
+   assert(WiFi.disconnects==manualDisconnects);
  }
- now+=100;serviceStationNetworks();
- assert(WiFi.starts==initial+1 && WiFi.name=="driver-b" && directRetries==1 && lastDirectRetry==now);
- WiFi.clients=0;now+=59999;serviceStationNetworks();assert(WiFi.starts==initial+1);
- ++now;serviceStationNetworks();assert(WiFi.name=="driver-c" && directRetries==1);
+ assert(wifiJson().find("\"station_retry_paused\":true")!=String::npos);
+ assert(wifiJson().find("\"connecting\":true")==String::npos);
+ // An explicit scan remains available. Reading its result cannot start one.
+ server.form={};stationScanHttp(true);assert(wifiScanning && WiFi.scans==1);
+ WiFi.scanState=0;serviceStationNetworks();stationScanHttp(false);
+ assert(!wifiScanning && WiFi.scans==1 && WiFi.starts==initial);
+ // Only the last departure starts a full minute. A returning client resets it.
+ WiFi.clients=0;serviceStationNetworks();
+ now+=59999;serviceStationNetworks();assert(WiFi.starts==initial);
+ WiFi.clients=1;now++;serviceStationNetworks();
+ WiFi.clients=0;now=UINT32_MAX-15000;serviceStationNetworks();
+ now+=59999;serviceStationNetworks();assert(WiFi.starts==initial);
+ ++now;serviceStationNetworks();
+ assert(WiFi.starts==initial+1 && WiFi.name=="driver-b" && stationAutoAttempts==1 && lastStationAutoAt==now);
+ // Cancel only an automatic attempt in flight, once. Do not skip any profiles.
+ const int beforeJoin=WiFi.disconnects;
+ WiFi.clients=1;now+=100;serviceStationNetworks();
+ const int cancelled=WiFi.disconnects;
+ assert(cancelled==beforeJoin+1 && !automaticAttempt);
+ now+=60000;serviceStationNetworks();assert(WiFi.disconnects==cancelled);
+ WiFi.clients=0;serviceStationNetworks();now+=59999;serviceStationNetworks();assert(WiFi.starts==initial+1);
+ ++now;serviceStationNetworks();assert(WiFi.name=="driver-c" && stationAutoAttempts==2);
+ // On a late association event or failed client lookup the retry is deferred.
+ WiFi.clients=1;WiFi.delayedEvent=true;now+=60000;serviceStationNetworks();
+ assert(WiFi.starts==initial+2);
+ WiFi.clients=0;WiFi.delayedEvent=false;WiFi.listFailed=true;now+=60000;serviceStationNetworks();
+ assert(WiFi.starts==initial+2);
+ WiFi.listFailed=false;
  // A manual connection bypasses the countdown, and normal rotation resumes after 60 s.
  op("connect","driver-a");assert(WiFi.name=="driver-a" && WiFi.starts==initial+3);
  now+=59999;serviceStationNetworks();assert(WiFi.name=="driver-a");
  ++now;serviceStationNetworks();assert(WiFi.name=="driver-b");
  apReady=false;connectStation(2);const int starts=WiFi.starts,checks=WiFi.clientChecks;
  WiFi.connected=WL_CONNECTED;stationQuality.acquired();serviceStationNetworks();
+ tryAutomaticStation(0);assert(WiFi.starts==starts && WiFi.connected==WL_CONNECTED);
  now+=360000;serviceStationNetworks();assert(WiFi.starts==starts);
  stationQuality.disconnected(now,0);serviceStationNetworks();assert(WiFi.starts==starts);
  assert(wifiJson().find("172.20.10.2")==String::npos);
@@ -132,7 +167,11 @@ int main(){
  // Disabled automatic connection retains profiles across reboot.
  server.form={{"enabled","0"}};stationHttp();assert(stationEnabled && stationApplyPending);now+=500;serviceStationNetworks();assert(server.code==200 && !stationEnabled && WiFi.currentMode!=WIFI_OFF);
  reboot();assert(!stationEnabled && stationProfiles.count==1);
+ apReady=true;WiFi.clients=1;const int beforeEnable=WiFi.starts;
  server.form={{"enabled","1"}};stationHttp();now+=500;serviceStationNetworks();assert(server.code==200 && stationEnabled);
+ now+=60000;serviceStationNetworks();assert(WiFi.starts==beforeEnable);
+ op("connect","driver-c");assert(WiFi.starts==beforeEnable+1);
+ apReady=false;WiFi.clients=0;serviceStationNetworks();
  // Invalid, duplicate, foreign-origin and onboarding requests are rejected.
  add("bad","short");assert(server.code==400);
  server.form={{"enabled","1"},{"enabled","0"}};stationHttp();assert(server.code==400);
@@ -150,11 +189,26 @@ int main(){
  // Last deletion disables retries and clears credentials, including old legacy keys.
  op("forget","driver-c");assert(server.code==200 && stationProfiles.count==0 && !stationEnabled);
  assert(WiFi.currentMode!=WIFI_OFF);
- apReady=true;server.form={};stationScanHttp(true);assert(WiFi.currentMode==WIFI_AP_STA);
+ apReady=true;WiFi.clients=1;server.form={};stationScanHttp(true);assert(WiFi.currentMode==WIFI_AP_STA);
  WiFi.scanState=0;serviceStationNetworks();assert(!wifiScanning && WiFi.currentMode==WIFI_AP);
  reboot();assert(stationProfiles.count==0 && !stationEnabled);
+ // Forgetting the selected profile while direct must not scan for another.
+ add("one");add("two");const int added=WiFi.starts;op("forget","two");
+ now+=61000;serviceStationNetworks();assert(WiFi.starts==added && stationSsid=="one");
+ WiFi.clients=0;serviceStationNetworks();now+=60000;serviceStationNetworks();
+ assert(WiFi.starts==added+1 && WiFi.name=="one");
+ // A real IP lease supersedes the pending attempt. Do not tear it down
+ // during a handover, even while the AP still has a client.
+ WiFi.clients=1;WiFi.connected=WL_CONNECTED;stationQuality.acquired();
+ serviceStationNetworks();now+=90000;serviceStationNetworks();
+ assert(WiFi.connected==WL_CONNECTED && WiFi.starts==added+1);
+ stationQuality.disconnected(now,4);WiFi.connected=0;
+ serviceStationNetworks();now+=90000;serviceStationNetworks();assert(WiFi.starts==added+1);
+ WiFi.clients=0;serviceStationNetworks();now+=59999;serviceStationNetworks();
+ assert(WiFi.starts==added+1);
+ ++now;serviceStationNetworks();assert(WiFi.starts==added+2 && WiFi.name=="one");
  // Timer rollover, fixed capacity and corrupt persisted structure validation.
- add("one");add("two");now=UINT32_MAX-10000;connectStation(0);now+=59999;serviceStationNetworks();assert(WiFi.name=="one");now++;serviceStationNetworks();assert(WiFi.name=="two");
+ add("two");now=UINT32_MAX-10000;connectStation(0);now+=59999;serviceStationNetworks();assert(WiFi.name=="one");now++;serviceStationNetworks();assert(WiFi.name=="two");
  StationProfiles bad=stationProfiles;bad.count=4;assert(!bad.valid());bad=stationProfiles;bad.preferred=2;assert(!bad.valid());
  bad=stationProfiles;bad.entries[0].ssid[32]='x';assert(!bad.valid());
  bad=stationProfiles;bad.entries[1]=bad.entries[0];assert(!bad.valid());

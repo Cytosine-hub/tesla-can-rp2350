@@ -89,6 +89,12 @@ C3 在有客户端读取旧预览接口时每秒发送一次 op8 并缓存快照
 
 当前不提供防重放或密码学认证，sequence 用于请求/回执匹配，不代表授权。HTTP 接口限制本地 Origin，Wi-Fi 使用每设备 WPA 密码，台架发送另受主控实体跳线限制。
 
+## v0.4.2 直连期间暂停重试
+
+`GET /api/wifi` 和 `GET /api/system/c3` 的 `station_retry_paused` 表示自动连接已启用、外部 Wi-Fi 未连通且有设备直连管理热点。暂停期间仍可手动扫描或选定网络连接。仅打开页面或读取扫描结果不会启动扫描。
+
+`GET /api/system/c3` 以 `station_auto_attempts` 和 `last_station_auto_ms` 取代旧版的 `direct_retries` 和 `last_direct_retry_ms`。新字段统计本次开机以来实际发起的自动连接尝试次数及最近一次的启动时刻，单位为开机后的毫秒。开机自动尝试计入，跳过的重试及手动操作不计入。
+
 ## v0.4.1 连接与分区诊断
 
 设备页复用 GET /api/system/c3 读取以下信息，首页不增加请求。

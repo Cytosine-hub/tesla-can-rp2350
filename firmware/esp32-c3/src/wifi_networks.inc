@@ -4,8 +4,9 @@ static StationProfiles stationProfiles;
 static uint8_t stationIndex=0;
 static uint32_t stationAttemptAt=0, wifiScanAt=0, stationApplyAt=0;
 static constexpr uint32_t kStationRetryMs=60000;
-static uint32_t directRetries=0, lastDirectRetry=0;
-static bool stationApplyPending=false;
+static uint32_t stationAutoAttempts=0, lastStationAutoAt=0;
+static bool stationApplyPending=false, stationApplyManual=false;
+static bool automaticAttempt=false, retryPaused=false;
 static bool retryCurrentStation=false, wifiScanning=false;
 static uint32_t seenLosses=0;
 static String wifiScanResult="{\"scanning\":false,\"networks\":[]}";
@@ -30,6 +31,11 @@ static bool persistStationProfiles(const StationProfiles& next) {
       !std::memcmp(&next,&check,sizeof(next));
   if(ok) {p.remove("station");p.remove("ssid");p.remove("pass");}
   p.end(); return ok;
+}
+static void selectStation(uint8_t index){
+  stationIndex=index;
+  stationSsid=stationProfiles.entries[index].ssid;
+  stationPass=stationProfiles.entries[index].password;
 }
 static void loadStationSettings() {
   Preferences p;
@@ -57,18 +63,24 @@ static void loadStationSettings() {
   p.end();
   if(!hasProfiles) (void)persistStationProfiles(stationProfiles);
   stationEnabled=stationProfiles.enabled;
-  stationIndex=stationProfiles.preferred;
-  if(stationProfiles.count) {stationSsid=stationProfiles.entries[stationIndex].ssid;stationPass=stationProfiles.entries[stationIndex].password;}
+  if(stationProfiles.count)selectStation(stationProfiles.preferred);
+}
+// Arduino updates this bit on AP association and clears it after the last
+// station leaves. No driver queries in the 100 ms loop or browser heartbeat.
+static bool hotspotInUse(){
+  return apReady && (WiFi.getStatusBits() & AP_HAS_CLIENT_BIT);
 }
 static bool stationOnline(){
   return stationEnabled && stationQuality.hadIp.load() && WiFi.status()==WL_CONNECTED;
 }
 static String wifiJson() {
   const bool connected=!stationApplyPending && stationOnline();
+  const bool paused=stationEnabled && !connected && hotspotInUse();
   String j="{\"ap\":";j+=apReady?"true":"false";
   j+=",\"password_change_required\":";j+=hotspotPasswordRequired()?"true":"false";
   j+=",\"ap_close_seconds\":0"; // Legacy clients. No timed shutdown.
   j+=",\"station_enabled\":";j+=stationEnabled?"true":"false";
+  j+=",\"station_retry_paused\":";j+=paused?"true":"false";
   j+=",\"station_connected\":";j+=connected?"true":"false";
   j+=",\"station_configured\":";j+=stationProfiles.count?"true":"false";
   j+=",\"boot_station_enabled\":";j+=stationProfiles.enabled?"true":"false";
@@ -80,13 +92,14 @@ static String wifiJson() {
     const auto& e=stationProfiles.entries[i];
     j+="{\"ssid\":"+wifiQuoted(e.ssid)+",\"secured\":"+(e.password[0]?String("true"):String("false"));
     j+=",\"connected\":";j+=(connected && stationSsid==e.ssid)?"true":"false";
-    j+=",\"connecting\":";j+=(stationEnabled && !connected && stationSsid==e.ssid)?"true":"false";
+    j+=",\"connecting\":";j+=(stationEnabled && !paused && !connected && stationSsid==e.ssid)?"true":"false";
     j+='}';
   }
   return j+"]}";
 }
 static void applyStationConnection(bool enabled) {
   stationEnabled = enabled;
+  automaticAttempt = retryPaused = false;
   retryCurrentStation = false;
   seenLosses=stationQuality.losses.load();
   WiFi.disconnect(false,false);
@@ -100,17 +113,41 @@ static void applyStationConnection(bool enabled) {
   // with its saved credentials in this same loop, without cycling WIFI_OFF.
 }
 static void connectStation(uint8_t index) {
-  stationIndex=index;stationAttemptAt=millis();
-  stationSsid=stationProfiles.entries[index].ssid;stationPass=stationProfiles.entries[index].password;
+  selectStation(index);
+  stationAttemptAt=millis();
   applyStationConnection(true);
+}
+static void tryAutomaticStation(uint8_t index) {
+  // Recheck the driver at boot and at retry deadlines, in case an association
+  // event is still queued. If the client list is unavailable, defer this turn.
+  if(!stationEnabled || !stationProfiles.count || stationOnline())return;
+  if(apReady){
+    wifi_sta_list_t clients{};
+    if(hotspotInUse() || esp_wifi_ap_get_sta_list(&clients)!=ESP_OK || clients.num){
+      stationAttemptAt=millis();
+      return;
+    }
+  }
+  connectStation(index);
+  automaticAttempt=true;
+  ++stationAutoAttempts;lastStationAutoAt=stationAttemptAt;
 }
 static void serviceStationNetworks() {
   // Acknowledge the persisted settings before disconnecting the HTTP client's network.
   if(stationApplyPending) {
     if(networkMaintenanceActive() || int32_t(millis()-stationApplyAt)<0) return;
     stationApplyPending=false;
-    if(stationProfiles.enabled) connectStation(stationProfiles.preferred);
-    else applyStationConnection(false);
+    if(!stationProfiles.enabled) applyStationConnection(false);
+    else if(stationApplyManual) connectStation(stationProfiles.preferred);
+    else{
+      // Enabling automatic mode and forgetting a network both respect direct clients.
+      if(stationEnabled)WiFi.disconnect(false,false);
+      stationEnabled=true;
+      automaticAttempt=false;
+      selectStation(stationProfiles.preferred);
+      retryCurrentStation=true;stationAttemptAt=millis();
+      tryAutomaticStation(stationIndex);
+    }
     return;
   }
   if(wifiScanning) {
@@ -137,12 +174,24 @@ static void serviceStationNetworks() {
   if(seenLosses!=losses){
     seenLosses=losses;retryCurrentStation=true;stationAttemptAt=stationQuality.lastLoss.load();
   }
-  if(stationOnline())return;
-  if(uint32_t(millis()-stationAttemptAt)<kStationRetryMs || networkMaintenanceActive())return;
-  if(apReady && WiFi.softAPgetStationNum()){
-    ++directRetries;lastDirectRetry=millis();
+  if(stationOnline()){automaticAttempt=retryPaused=false;return;}
+  if(networkMaintenanceActive())return;
+  if(hotspotInUse()){
+    // A client can join while the driver is still looking for a saved SSID.
+    // Cancel only our automatic attempt, never an explicit connection.
+    if(automaticAttempt){
+      automaticAttempt=false;
+      WiFi.disconnect(false,false);
+    }
+    retryPaused=true;
+    return;
   }
-  connectStation(retryCurrentStation ? stationIndex : (stationIndex+1)%stationProfiles.count);
+  if(retryPaused){
+    retryPaused=false;
+    stationAttemptAt=millis(); // Give a temporarily disconnected phone time to rejoin.
+  }
+  if(uint32_t(millis()-stationAttemptAt)<kStationRetryMs)return;
+  tryAutomaticStation(retryCurrentStation ? stationIndex : (stationIndex+1)%stationProfiles.count);
 }
 static void stationHttp() {
   if(!localOrigin()){server.send(403,"application/json","{\"error\":\"origin\"}");return;}
@@ -170,7 +219,11 @@ static void stationHttp() {
   if(!ok || !next.valid()){server.send(400,"application/json","{\"error\":\"invalid_wifi\"}");return;}
   if(!persistStationProfiles(next)){server.send(500,"application/json","{\"error\":\"wifi_save_failed\"}");return;}
   stationProfiles=next;
-  if(!next.enabled || reconnect){stationApplyPending=true;stationApplyAt=millis()+500;}
+  if(!next.enabled || reconnect){
+    stationApplyPending=true;
+    stationApplyManual=server.hasArg("ssid") && op!="forget";
+    stationApplyAt=millis()+500;
+  }
   else {const int current=next.find(stationSsid.c_str());stationIndex=current<0?next.preferred:uint8_t(current);}
   server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",wifiJson());
 }
@@ -180,6 +233,7 @@ static void stationScanHttp(bool start) {
     if(hotspotPasswordRequired() || networkMaintenanceActive() || stationApplyPending){server.send(409,"application/json","{\"error\":\"maintenance_busy\"}");return;}
     if(server.args()!=0){server.send(400,"application/json","{\"error\":\"invalid_wifi\"}");return;}
     if(!wifiScanning) {
+      automaticAttempt=false; // Explicit one-shot scan, including first-use setup.
       WiFi.mode(apReady?WIFI_AP_STA:WIFI_STA);
       if(WiFi.status()!=WL_CONNECTED)WiFi.disconnect(false,false);
       WiFi.scanDelete();wifiScanAt=millis();wifiScanning=true;

@@ -500,8 +500,9 @@ static void managementRoutes(){
     json+=",\"station_enabled\":";json+=stationEnabled?"true":"false";
     json+=",\"ap_departures\":";json+=apDepartures.load();
     json+=",\"ap_last_departure_ms\":";json+=lastApDeparture.load();
-    json+=",\"direct_retries\":";json+=directRetries;
-    json+=",\"last_direct_retry_ms\":";json+=lastDirectRetry;
+    json+=",\"station_retry_paused\":";json+=(stationEnabled && !stationOnline() && hotspotInUse())?"true":"false";
+    json+=",\"station_auto_attempts\":";json+=stationAutoAttempts;
+    json+=",\"last_station_auto_ms\":";json+=lastStationAutoAt;
     json+=",\"http_deferred\":";json+=server.deferred;
     json+=",\"http_slow_500ms\":";json+=server.slow;
     json+=",\"http_longest_ms\":";json+=server.longestMs;
@@ -837,7 +838,10 @@ void setup() {
     }
   }
   if(!startManagementHotspot())Serial.println("WiFi AP failed; will retry");
-  if(stationEnabled && !hotspotPasswordRequired())connectStation(stationProfiles.preferred);
+  if(stationEnabled && !hotspotPasswordRequired()){
+    retryCurrentStation=true;
+    tryAutomaticStation(stationProfiles.preferred);
+  }
   route_ble::load();
   configureHttp();
   networkReady=true;
