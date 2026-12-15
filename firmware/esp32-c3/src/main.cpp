@@ -35,6 +35,7 @@ using namespace tesla_port;
 static HardwareSerial bridge(1);
 static DashboardServer server(80);
 static StationQuality stationQuality;
+static std::atomic<uint32_t> apDepartures{0},lastApDeparture{0};
 static StatusQuality statusQuality;
 static BoardMonitor monitor;
 static Decoder decoder;
@@ -68,7 +69,7 @@ static CanFrame frames[32];
 static String ssid;
 static String apPassword;
 static bool apReady = false, consoleConnected = false;
-static uint32_t apCloseAt = 0;
+static bool networkReady = false;
 static String quotedApName() {
   String escaped = ssid;
   escaped.replace("\\", "\\\\");
@@ -485,13 +486,22 @@ static void managementRoutes(){
     const auto free=ESP.getFreeHeap();
     const auto minimum=ESP.getMinFreeHeap();
     const auto largest=ESP.getMaxAllocHeap();
-    String json;json.reserve(1800);
+    String json;json.reserve(2048);
     json="{\"supported\":true,\"free_heap\":";json+=free;
     monitor.append(json,latest,statusAt,statusSeen);
     json+=",\"min_free_heap\":";json+=minimum;
     json+=",\"largest_free_block\":";json+=largest;
     json+=",\"ble_radio\":";json+=nav_worker::radioActive()?"true":"false";
     json+=",\"ap_active\":";json+=(WiFi.getMode()&WIFI_AP)?"true":"false";
+    const IPAddress local=server.client().localIP();
+    const bool direct=apReady && local==WiFi.softAPIP();
+    const bool viaSta=stationOnline() && local==WiFi.localIP();
+    json+=",\"access_via\":";json+=direct?"\"ap\"":viaSta?"\"sta\"":"null";
+    json+=",\"station_enabled\":";json+=stationEnabled?"true":"false";
+    json+=",\"ap_departures\":";json+=apDepartures.load();
+    json+=",\"ap_last_departure_ms\":";json+=lastApDeparture.load();
+    json+=",\"direct_retries\":";json+=directRetries;
+    json+=",\"last_direct_retry_ms\":";json+=lastDirectRetry;
     json+=",\"http_deferred\":";json+=server.deferred;
     json+=",\"http_slow_500ms\":";json+=server.slow;
     json+=",\"http_longest_ms\":";json+=server.longestMs;
@@ -510,7 +520,7 @@ static void managementRoutes(){
     json+=",\"http_last_slow_ms\":";json+=server.lastSlow;
     json+=",\"http_asset_failures\":";json+=server.assetFailures;
     json+=",\"http_incomplete_headers\":";json+=server.incompleteHeaders;
-    if(WiFi.status()==WL_CONNECTED){json+=",\"wifi_rssi_dbm\":";json+=WiFi.RSSI();}
+    if(stationOnline()){json+=",\"wifi_rssi_dbm\":";json+=WiFi.RSSI();}
     json+=",\"uptime_ms\":";json+=millis();
     json+=",\"reset_pending\":";json+=resetToken?"true":"false";
     json+=",\"restart_pending\":";json+=c3RestartAt?"true":"false";
@@ -547,19 +557,35 @@ static void requestSnapshot(SnapshotPoll& poll,Operation op,const bool& seen,con
   }
 }
 static bool networkMaintenanceActive(){return c3Trial || updateArmed || uploadStarted || resetToken || c3RestartAt;}
-static void serviceHotspotClosure() {
-  if (!apReady) return;
-  if (route_ble::pending() || hotspotPasswordRequired() || !stationEnabled || WiFi.status()!=WL_CONNECTED ||
-      c3Trial || updateArmed || uploadStarted || resetToken || c3RestartAt) {
-    apCloseAt = 0;
-    return;
+static bool startManagementHotspot() {
+  const IPAddress address(192,168,4,1);
+  if(WiFi.mode(stationEnabled ? WIFI_AP_STA : WIFI_AP) &&
+     WiFi.softAP(ssid.c_str(), apPassword.c_str()) &&
+     WiFi.softAPConfig(address, address, IPAddress(255,255,255,0))){
+    apReady=true;
+    return true;
   }
-  // Leave time for the phone to display the LAN address before disconnecting it.
-  if (!apCloseAt) apCloseAt = millis() + 30000;
-  if (int32_t(millis()-apCloseAt)>=0 && WiFi.mode(WIFI_STA)) {
-    apReady = false;
-    apCloseAt = 0;
+  // Don't leave a partially configured AP available.
+  WiFi.mode(stationEnabled ? WIFI_STA : WIFI_OFF);
+  return false;
+}
+static void serviceManagementHotspot(uint32_t now) {
+  static bool failed=false;
+  static uint32_t failedAt=0;
+  if(!networkReady || stationApplyPending || wifiScanning || networkMaintenanceActive())return;
+  // In Arduino ESP32 2.0.17 WL_CONNECTED follows GOT_IP. Check the actual
+  // address once at handover so association alone cannot strand a client.
+  const bool needHotspot=!stationOnline();
+  if(apReady==needHotspot){failed=false;return;}
+  if(failed && uint32_t(now-failedAt)<5000)return;
+  if(needHotspot){
+    failed=!startManagementHotspot();
+  }else{
+    if(hotspotPasswordRequired() || route_ble::pending() || uint32_t(WiFi.localIP())==0)return;
+    failed=!WiFi.mode(WIFI_STA);
+    if(!failed)apReady=false;
   }
+  if(failed)failedAt=now;
 }
 static bool onManagementHotspot() {
   return apReady && localOrigin() &&
@@ -789,7 +815,13 @@ void setup() {
   }
   WiFi.persistent(false);
   WiFi.onEvent([](arduino_event_t* event){
-    if(event->event_id==ARDUINO_EVENT_WIFI_STA_GOT_IP)stationQuality.acquired();
+    if(event->event_id==ARDUINO_EVENT_WIFI_AP_STADISCONNECTED){
+      lastApDeparture=millis();++apDepartures;
+    }
+    if(event->event_id==ARDUINO_EVENT_WIFI_STA_GOT_IP && event->event_info.got_ip.ip_info.ip.addr)
+      stationQuality.acquired();
+    if(event->event_id==ARDUINO_EVENT_WIFI_STA_LOST_IP || event->event_id==ARDUINO_EVENT_WIFI_STA_STOP)
+      stationQuality.disconnected(millis(),0);
     if(event->event_id==ARDUINO_EVENT_WIFI_STA_DISCONNECTED)
       stationQuality.disconnected(millis(),event->event_info.wifi_sta_disconnected.reason);
   });
@@ -804,15 +836,11 @@ void setup() {
       return;
     }
   }
-  WiFi.mode(stationEnabled?WIFI_AP_STA:WIFI_AP);
-  const IPAddress address(192,168,4,1);
-  if (!WiFi.softAPConfig(address, address, IPAddress(255,255,255,0)) || !WiFi.softAP(ssid.c_str(), apPassword.c_str())) {
-    Serial.println("WiFi AP failed"); return;
-  }
-  apReady = true;
+  if(!startManagementHotspot())Serial.println("WiFi AP failed; will retry");
   if(stationEnabled && !hotspotPasswordRequired())connectStation(stationProfiles.preferred);
   route_ble::load();
   configureHttp();
+  networkReady=true;
   mdnsReady = MDNS.begin(kLocalHostname);
   if (mdnsReady) {
     MDNS.setInstanceName("Tesla CAN management");
@@ -839,8 +867,8 @@ void loop() {
   if(uint32_t(now-lastNetworkCheck)>=100){
     lastNetworkCheck=now;
     if(stationEnabled||stationApplyPending||wifiScanning)serviceStationNetworks();
-    if(apReady && stationEnabled)serviceHotspotClosure();
-    dashboardPower.service(now,stationEnabled && !apReady && WiFi.status()==WL_CONNECTED,
+    if(stationEnabled||!apReady)serviceManagementHotspot(now);
+    dashboardPower.service(now,!apReady && stationOnline(),
         nav_worker::radioActive() || route_ble::needsRadio() || route_ble::pending() ||
         wifiScanning || stationApplyPending || networkMaintenanceActive());
   }

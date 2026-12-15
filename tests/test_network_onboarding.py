@@ -1,4 +1,4 @@
-"""Verify AP shutdown timing, reboot-only recovery, and first-use page guidance."""
+"""Verify automatic management hotspot recovery and first-use guidance."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -8,64 +8,88 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class NetworkOnboardingTests(unittest.TestCase):
-    def test_ap_stays_closed_until_reboot_and_ota_defers_shutdown(self):
+    def test_hotspot_tracks_lan_and_preserves_maintenance_and_pairing(self):
         firmware = (ROOT / 'firmware/esp32-c3/src/main.cpp').read_text()
         networks = (ROOT / 'firmware/esp32-c3/src/wifi_networks.inc').read_text()
-        apply = networks[networks.index('static void applyStationConnection('):networks.index('static void connectStation(')]
-        close = firmware[firmware.index('static void serviceHotspotClosure('):firmware.index('static bool onManagementHotspot(')]
+        online = networks[networks.index('static bool stationOnline()'):networks.index('static String wifiJson()')]
+        policy = firmware[firmware.index('static bool networkMaintenanceActive(){'):firmware.index('static bool onManagementHotspot(')]
         harness = r'''
+#include "connection_quality.hpp"
 #include <cassert>
 #include <cstdint>
 #include <string>
-static bool apReady=true,stationEnabled=true,passwordRequired=false,c3Trial=false;
-static uint32_t apCloseAt=0,now=100,updateArmed=0,uploadStarted=0,resetToken=0,c3RestartAt=0;
-static std::string stationSsid="phone",stationPass="test-password";
-static uint32_t millis(){return now;}
+static bool networkReady=false,apReady=false,stationEnabled=true,passwordRequired=false;
+static StationQuality stationQuality;
+static bool c3Trial=false,stationApplyPending=false,wifiScanning=false;
+static uint32_t updateArmed=0,uploadStarted=0,resetToken=0,c3RestartAt=0;
+static std::string ssid="custom-hotspot",apPassword="test-password";
 namespace route_ble {static bool pairing=false;static bool pending(){return pairing;}}
 static bool hotspotPasswordRequired(){return passwordRequired;}
 static constexpr int WL_CONNECTED=1,WIFI_OFF=0,WIFI_STA=1,WIFI_AP=2,WIFI_AP_STA=3;
+struct IPAddress{
+ uint32_t value;
+ IPAddress(unsigned a,unsigned b,unsigned c,unsigned d):value(a<<24|b<<16|c<<8|d){}
+};
 struct {
- int connected=1,currentMode=WIFI_AP_STA,modeCalls=0;
- bool canSwitch=true;
+ int connected=0,currentMode=WIFI_STA,modeCalls=0,starts=0;
+ uint32_t ip=0;
+ bool canSwitch=true,configured=true;
  int status(){return connected;}
+ uint32_t localIP(){return ip;}
  bool mode(int next){++modeCalls;if(canSwitch)currentMode=next;return canSwitch;}
- void begin(const char*,const char*){connected=0;}
- void disconnect(bool,bool){connected=0;}
+ bool softAP(const char* name,const char* password){
+   ++starts;assert(name==ssid && password==apPassword);return true;
+ }
+ bool softAPConfig(IPAddress ip, IPAddress gw, IPAddress mask){
+   assert(ip.value==0xc0a80401 && gw.value==ip.value && mask.value==0xffffff00);
+   return configured;
+ }
 } WiFi;
 '''
         cases = r'''
 int main(){
- passwordRequired=true;serviceHotspotClosure();assert(apCloseAt==0&&apReady);
- passwordRequired=false;route_ble::pairing=true;serviceHotspotClosure();assert(apCloseAt==0&&apReady);
- route_ble::pairing=false;serviceHotspotClosure();assert(apCloseAt==30100);
- now=30099;serviceHotspotClosure();assert(apReady);
- c3Trial=true;serviceHotspotClosure();assert(apCloseAt==0&&apReady);
- now=40000;c3Trial=false;serviceHotspotClosure();assert(apCloseAt==70000);
- updateArmed=1;serviceHotspotClosure();assert(apCloseAt==0&&apReady);
- updateArmed=0;uploadStarted=1;serviceHotspotClosure();assert(apCloseAt==0&&apReady);
- uploadStarted=0;serviceHotspotClosure();
- WiFi.connected=0;serviceHotspotClosure();assert(apCloseAt==0&&apReady);
- WiFi.connected=1;now=50000;serviceHotspotClosure();assert(apCloseAt==80000);
- now=80000;WiFi.canSwitch=false;serviceHotspotClosure();assert(apReady);
- WiFi.canSwitch=true;serviceHotspotClosure();assert(!apReady&&WiFi.currentMode==WIFI_STA);
- WiFi.connected=0;now+=60000;const int calls=WiFi.modeCalls;
- serviceHotspotClosure();assert(!apReady&&WiFi.modeCalls==calls);
- applyStationConnection(false);assert(!apReady&&WiFi.currentMode==WIFI_OFF);
- applyStationConnection(true);assert(!apReady&&WiFi.currentMode==WIFI_STA);
- WiFi.connected=1;serviceHotspotClosure();assert(!apReady&&apCloseAt==0);
- // Boot alone restores the AP and a new connected grace period.
- apReady=true;WiFi.currentMode=WIFI_AP_STA;serviceHotspotClosure();assert(apCloseAt==now+30000);
- applyStationConnection(false);assert(apReady&&WiFi.currentMode==WIFI_AP&&apCloseAt==0);
- // uint32 timer rollover is handled with signed deadline comparison.
- stationEnabled=true;WiFi.connected=1;now=UINT32_MAX-10000;
- serviceHotspotClosure();now+=29999;serviceHotspotClosure();assert(apReady);
- now+=1;serviceHotspotClosure();assert(!apReady);
+ uint32_t now=100;
+ serviceManagementHotspot(now);assert(!WiFi.modeCalls); // Invalid/unloaded credentials.
+ networkReady=true;serviceManagementHotspot(now);
+ assert(apReady && WiFi.currentMode==WIFI_AP_STA && WiFi.starts==1);
+ WiFi.connected=WL_CONNECTED;serviceManagementHotspot(now);assert(apReady); // No IP yet.
+ WiFi.ip=0x0a000002;serviceManagementHotspot(now);assert(apReady); // Stale driver status.
+ stationQuality.acquired();WiFi.ip=0;serviceManagementHotspot(now);assert(apReady);
+ WiFi.ip=0x0a000002;
+ for(auto* flag:{&passwordRequired,&route_ble::pairing,&c3Trial,&wifiScanning,&stationApplyPending}){
+   *flag=true;serviceManagementHotspot(now);assert(apReady);*flag=false;
+ }
+ for(auto* flag:{&updateArmed,&uploadStarted,&resetToken,&c3RestartAt}){
+   *flag=1;serviceManagementHotspot(now);assert(apReady);*flag=0;
+ }
+ serviceManagementHotspot(now);
+ assert(!apReady && WiFi.currentMode==WIFI_STA);
+ const int calls=WiFi.modeCalls;
+ for(unsigned n=0;n<1000;++n)serviceManagementHotspot(now+=100);
+ assert(WiFi.modeCalls==calls);
+ stationQuality.disconnected(now,0);serviceManagementHotspot(now); // DHCP loss, stale WL_CONNECTED.
+ assert(apReady && WiFi.currentMode==WIFI_AP_STA && WiFi.starts==2);
+ for(unsigned n=0;n<1000;++n)serviceManagementHotspot(now+=100);
+ assert(WiFi.starts==2);
+ stationQuality.acquired();WiFi.canSwitch=false;now=UINT32_MAX-2000;
+ serviceManagementHotspot(now);assert(apReady);
+ WiFi.canSwitch=true;serviceManagementHotspot(now+4999);assert(apReady);
+ serviceManagementHotspot(now+5000);assert(!apReady);
+ now+=6000;
+ WiFi.connected=0;WiFi.configured=false;serviceManagementHotspot(now);
+ assert(!apReady && WiFi.currentMode==WIFI_STA);
+ WiFi.configured=true;serviceManagementHotspot(now+4999);assert(!apReady);
+ serviceManagementHotspot(now+5000);assert(apReady);
+ WiFi.connected=1;serviceManagementHotspot(now+5100);assert(!apReady);
+ stationEnabled=false;serviceManagementHotspot(now+5200);
+ assert(apReady && WiFi.currentMode==WIFI_AP);
 }
 '''
         with tempfile.TemporaryDirectory() as directory:
             cpp, binary = Path(directory)/'network.cpp', Path(directory)/'network'
-            cpp.write_text(harness+apply+close+cases)
-            subprocess.run(['c++', '-std=c++17', str(cpp), '-o', str(binary)], check=True)
+            cpp.write_text(harness+online+policy+cases)
+            subprocess.run(['c++', '-std=c++17', '-I',str(ROOT/'firmware/esp32-c3/src'),
+                            str(cpp), '-o', str(binary)], check=True)
             subprocess.run([str(binary)], check=True)
 
     def test_first_use_routes_password_then_wifi_and_shows_shutdown(self):
@@ -96,12 +120,13 @@ assert.equal($('wifi-save').disabled,false);
 assert.match($('network-guide-title').textContent,/第 2 步/);
 const connected={ap:true,password_change_required:false,station_configured:true,
  station_connected:true,station_ip:'172.20.10.2',mdns_ready:true,local_hostname:'zzb.local'};
-renderWiFi({...connected,ap_close_seconds:29});
+renderWiFi({...connected,ap:false});
 assert.equal($('network-guide').hidden,true);
 assert.equal($('wifi-domain').hidden,false);
-assert.match($('wifi-hotspot-state').textContent,/29 秒/);
-renderWiFi({...connected,ap:false,ap_close_seconds:0});
-assert.match($('wifi-hotspot-state').textContent,/重启 C3/);
+assert.match($('wifi-hotspot-state').textContent,/断开时会自动恢复/);
+renderWiFi({...connected,station_connected:false});
+assert.match($('wifi-hotspot-state').textContent,/192[.]168[.]4[.]1/);
+assert.equal($('wifi-access').hidden,true);
 renderWiFi(null);assert.equal($('network-guide').hidden,true);
 '''
         subprocess.run(['node','-e',harness+source+cases], check=True)

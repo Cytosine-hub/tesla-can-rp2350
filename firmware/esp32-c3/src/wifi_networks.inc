@@ -3,8 +3,11 @@
 static StationProfiles stationProfiles;
 static uint8_t stationIndex=0;
 static uint32_t stationAttemptAt=0, wifiScanAt=0, stationApplyAt=0;
+static constexpr uint32_t kStationRetryMs=60000;
+static uint32_t directRetries=0, lastDirectRetry=0;
 static bool stationApplyPending=false;
-static bool stationWasConnected=false, wifiScanning=false;
+static bool retryCurrentStation=false, wifiScanning=false;
+static uint32_t seenLosses=0;
 static String wifiScanResult="{\"scanning\":false,\"networks\":[]}";
 static bool networkMaintenanceActive();
 static String wifiQuoted(const String& value) {
@@ -57,11 +60,14 @@ static void loadStationSettings() {
   stationIndex=stationProfiles.preferred;
   if(stationProfiles.count) {stationSsid=stationProfiles.entries[stationIndex].ssid;stationPass=stationProfiles.entries[stationIndex].password;}
 }
+static bool stationOnline(){
+  return stationEnabled && stationQuality.hadIp.load() && WiFi.status()==WL_CONNECTED;
+}
 static String wifiJson() {
-  const bool connected=stationEnabled && WiFi.status()==WL_CONNECTED;
+  const bool connected=!stationApplyPending && stationOnline();
   String j="{\"ap\":";j+=apReady?"true":"false";
   j+=",\"password_change_required\":";j+=hotspotPasswordRequired()?"true":"false";
-  j+=",\"ap_close_seconds\":"+String(apCloseAt && int32_t(apCloseAt-millis())>0?(apCloseAt-millis()+999)/1000:0);
+  j+=",\"ap_close_seconds\":0"; // Legacy clients. No timed shutdown.
   j+=",\"station_enabled\":";j+=stationEnabled?"true":"false";
   j+=",\"station_connected\":";j+=connected?"true":"false";
   j+=",\"station_configured\":";j+=stationProfiles.count?"true":"false";
@@ -80,18 +86,22 @@ static String wifiJson() {
   return j+"]}";
 }
 static void applyStationConnection(bool enabled) {
-  stationEnabled = enabled; apCloseAt = 0;
-  // Only boot may reopen the AP. STA settings must never enable a closed AP.
-  // Leaving hotspot range keeps STA enabled for reconnection. Only an
-  // explicit STA disable / removal of the final profile can turn both off.
-  WiFi.mode(apReady ? (enabled ? WIFI_AP_STA : WIFI_AP) : (enabled ? WIFI_STA : WIFI_OFF));
-  if (enabled) WiFi.begin(stationSsid.c_str(), stationPass.c_str());
-  else WiFi.disconnect(false, false);
+  stationEnabled = enabled;
+  retryCurrentStation = false;
+  seenLosses=stationQuality.losses.load();
+  WiFi.disconnect(false,false);
+  if(enabled){
+    WiFi.mode(apReady ? WIFI_AP_STA : WIFI_STA);
+    WiFi.begin(stationSsid.c_str(), stationPass.c_str());
+  }else if(apReady){
+    WiFi.mode(WIFI_AP);
+  }
+  // When disabling STA from the LAN, the hotspot service restores the AP
+  // with its saved credentials in this same loop, without cycling WIFI_OFF.
 }
 static void connectStation(uint8_t index) {
-  stationIndex=index;stationAttemptAt=millis();stationWasConnected=false;
+  stationIndex=index;stationAttemptAt=millis();
   stationSsid=stationProfiles.entries[index].ssid;stationPass=stationProfiles.entries[index].password;
-  WiFi.disconnect(false,false);
   applyStationConnection(true);
 }
 static void serviceStationNetworks() {
@@ -100,7 +110,8 @@ static void serviceStationNetworks() {
     if(networkMaintenanceActive() || int32_t(millis()-stationApplyAt)<0) return;
     stationApplyPending=false;
     if(stationProfiles.enabled) connectStation(stationProfiles.preferred);
-    else {applyStationConnection(false);stationWasConnected=false;}
+    else applyStationConnection(false);
+    return;
   }
   if(wifiScanning) {
     int16_t count=WiFi.scanComplete();
@@ -118,12 +129,20 @@ static void serviceStationNetworks() {
     }
     wifiScanResult=j+"]}";WiFi.scanDelete();wifiScanning=false;
     if(!stationEnabled)applyStationConnection(false); // scan temporarily enabled STA
-    else if(WiFi.status()!=WL_CONNECTED && !networkMaintenanceActive())connectStation(stationIndex);
   }
-  if(networkMaintenanceActive() || !stationEnabled || !stationProfiles.count) return;
-  if(WiFi.status()==WL_CONNECTED) {stationWasConnected=true;return;}
-  if(stationWasConnected) {connectStation(stationIndex);return;}
-  if(uint32_t(millis()-stationAttemptAt)>=15000) connectStation((stationIndex+1)%stationProfiles.count);
+  if(!stationEnabled || !stationProfiles.count) return;
+  // Count even a short-lived lease between two loop ticks. Repeated failed
+  // associations do not increment losses or postpone the next retry.
+  const uint32_t losses=stationQuality.losses.load();
+  if(seenLosses!=losses){
+    seenLosses=losses;retryCurrentStation=true;stationAttemptAt=stationQuality.lastLoss.load();
+  }
+  if(stationOnline())return;
+  if(uint32_t(millis()-stationAttemptAt)<kStationRetryMs || networkMaintenanceActive())return;
+  if(apReady && WiFi.softAPgetStationNum()){
+    ++directRetries;lastDirectRetry=millis();
+  }
+  connectStation(retryCurrentStation ? stationIndex : (stationIndex+1)%stationProfiles.count);
 }
 static void stationHttp() {
   if(!localOrigin()){server.send(403,"application/json","{\"error\":\"origin\"}");return;}

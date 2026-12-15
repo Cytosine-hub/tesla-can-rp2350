@@ -576,12 +576,12 @@ html.instrument {
   <div class="screen-heading"><h1>无线连接</h1></div>
   <div class="group-heading"><h2>Wi-Fi · STA 连接</h2><button id="wifi-add" type="button" disabled>手动添加</button></div>
   <section id="c3-maintenance" class="detail-card">
-    <p class="detail-note">可连接路由器或手机热点，请使用 2.4 GHz Wi-Fi。连接后可通过固定域名 <strong>http://zzb.local</strong> 访问，IP 由 DHCP 自动分配。</p>
+    <p class="detail-note">可连接 2.4 GHz 路由器或手机热点。IP 由 DHCP 自动分配。开热点的手机可在本页查看 C3 的 IP。</p>
     <p class="detail-note" id="wifi-state" role="status">正在读取 Wi-Fi 连接状态…</p>
-    <p class="detail-note">Wi-Fi 连接成功 30 秒后，C3 热点会关闭。此后即使 Wi-Fi 断开，热点也不会自动开启；需要重启 C3 才能再次开启。</p>
+    <p class="detail-note">连上 Wi-Fi 后，C3 热点会关闭。断开后热点自动恢复，C3 每 60 秒尝试一个已保存的网络。关闭自动连接可一直使用 C3 热点。</p>
     <p class="detail-note" id="wifi-hotspot-state" role="status"></p>
-    <p class="detail-note" id="wifi-domain" hidden>固定访问地址：<a id="wifi-domain-link" href="http://zzb.local/">http://zzb.local/</a></p>
-    <p class="detail-note" id="wifi-access" hidden>IP 访问地址：<a id="wifi-access-link"></a><br>请在同一局域网内打开。如果手机或热点不支持 .local 域名，请使用此 IP 地址。</p>
+    <p class="detail-note" id="wifi-access" hidden>当前 IP 地址 <a id="wifi-access-link"></a><br>其他设备连上同一 Wi-Fi 后，请输入完整地址，保留 http:// 前缀。</p>
+    <p class="detail-note" id="wifi-domain" hidden>局域网域名 <a id="wifi-domain-link" href="http://zzb.local/">http://zzb.local/</a><br>如果浏览器提示 DNS 错误，请用上方 IP 地址。</p>
     <p class="detail-note">最多保存 3 个 Wi-Fi。断线后会自动尝试已保存的网络；连接成功后保持当前连接。</p>
     <div class="detail-form" id="wifi-editor" hidden>
       <strong id="wifi-editor-title">添加 Wi-Fi</strong>
@@ -1264,7 +1264,7 @@ async function c3Action(path,fields,messageId='maintenance-message') {
   const last=fields.op==='forget' && wifiState.saved?.length===1;
   const current=fields.op==='forget' && fields.ssid===wifiState.station_ssid;
   if((last || fields.enabled===0) &&
-     !confirm('C3 管理热点已关闭。继续会断开管理页面，需要重启 C3 并连接它的热点才能重新设置。确定继续吗？'))return;
+     !confirm('当前连接会断开，C3 管理热点将自动开启。请连接该热点，再打开 http://192.168.4.1 。确定继续吗？'))return;
   if(current && !last && !confirm('删除当前 Wi-Fi 会断开管理页面。C3 将尝试连接其他已保存的网络。确定继续吗？'))return;
  }
  maintenanceBusy = true;
@@ -1276,7 +1276,9 @@ async function c3Action(path,fields,messageId='maintenance-message') {
    renderWiFi(result);
    $('station-password').value = '';
    $('wifi-editor').hidden = true;
-   $('maintenance-message').textContent = '无线设置已保存，重启后恢复。';
+   $('maintenance-message').textContent = result.boot_station_enabled===false
+    ? '已关闭自动连接。连接 C3 热点后打开 http://192.168.4.1 即可管理。'
+    : fields.op==='forget' ? '已删除该网络。' : '已保存。连上 Wi-Fi 后请通过同一网络访问 http://zzb.local 或 C3 的 IP 地址。';
   } else message.textContent = '操作已确认。恢复连接后可重新读取状态。';
  } catch (error) { message.textContent = wifiErrors[error.message] || updateErrors[error.message] || error.message; }
  finally { maintenanceBusy = false; updateControls(); }
@@ -1367,7 +1369,7 @@ $('wifi-cancel').onclick=()=>{$('wifi-editor').hidden=true;$('station-password')
 
 let hotspotEditable = false, hotspotSaving = false, hotspotPasswordNeeded = false;
 const hotspotErrors = {
- hotspot_only:'请连接 C3 管理热点后修改。',
+ hotspot_only:'请直连 C3 热点后修改。当前使用外部 Wi-Fi 时，可先在「连接 Wi-Fi」中关闭自动连接。',
  invalid_hotspot_name:'热点名称需为 1–32 字节。',
  invalid_hotspot_password:'新密码需为 8–63 位，支持英文字母、数字和符号。',
  hotspot_save_failed:'保存失败，请重试。',
@@ -1468,6 +1470,14 @@ function qualityRows(v,now){
  rows.push(
   ['C3 · 本次开机'],
   ['运行时长',Math.floor(v.uptime_ms/60000)+' 分 '+Math.floor(v.uptime_ms/1000)%60+' 秒'],
+  ['本次诊断连接',v.access_via==='ap'?'直连 C3 热点':v.access_via==='sta'?'通过外部 Wi-Fi':'未知']
+ );
+ if(Number.isFinite(v.direct_retries))rows.push(
+  ['外部 Wi-Fi 自动连接',v.station_enabled?'开':'关'],
+  ['直连期间重试外部 Wi-Fi',when(v.direct_retries,v.last_direct_retry_ms)],
+  ['设备离开 C3 热点（含主动断开）',when(v.ap_departures,v.ap_last_departure_ms)]
+ );
+ rows.push(
   ['连接外部 Wi-Fi',signal],
   ['Wi-Fi 断开（含主动切换）',when(v.wifi_disconnects,v.wifi_last_disconnect_ms)],
   ['蓝牙 / 管理热点',(v.ble_radio?'开':'关')+' / '+(v.ap_active?'开':'关')],
@@ -1728,7 +1738,11 @@ function updateControls() {
  } else if (supported && !fresh) {
   info = '主控离线，等待恢复连接。'; tone = 'bad';
  } else if (supported && !targetReady) {
-  info = 'RP2350 尚未安装 A/B 版。请选择 C3，或先通过 USB 安装 RP2350 A/B 版。'; tone = 'warn';
+  tone = 'warn';
+  if (otaState.rp_error === 13) info = '无法确认 RP2350 启动分区，已停用主控更新和回滚。请在台架上核对分区表和当前固件。';
+  else if (otaState.rp_error === 1) info = 'RP2350 试运行确认失败，已停用主控更新和回滚。';
+  else if (otaState.rp_error == null) info = '未读到 RP2350 更新状态，请重新读取。';
+  else info = 'RP2350 尚未安装 A/B 版。请选择 C3，或先通过 USB 安装 RP2350 A/B 版。';
  } else if (supported && !c3Ready) {
   info = 'C3 正在试运行，请稍后重新读取更新能力。'; tone = 'warn';
  } else if (supported && held) {
@@ -1749,9 +1763,9 @@ function renderWiFi(state) {
  $('wifi-state').textContent = !state ? '请从 C3 管理页面查看实际 Wi-Fi 连接状态。'
   : state.station_connected ? (hasAddress ? 'Wi-Fi 已连接 · DHCP 自动获取 IP' : 'Wi-Fi 已连接 · 等待获取 IP')
   : state.station_enabled ? '正在连接 Wi-Fi，请确认路由器或手机热点已开启。' : 'Wi-Fi 连接已关闭';
- $('wifi-hotspot-state').textContent = !state ? '' : state.ap_close_seconds > 0
-  ? `C3 热点将在约 ${state.ap_close_seconds} 秒后关闭，请切换到同一 Wi-Fi 或开启所配置的手机热点，通过下方地址访问。`
-  : state.ap === false ? 'C3 热点已关闭，重启 C3 后才能重新开启。' : 'C3 热点已开启。';
+ $('wifi-hotspot-state').textContent = !state ? '' : state.ap
+  ? 'C3 热点已开启，直连地址 http://192.168.4.1'
+  : hasAddress ? 'C3 热点已关闭，Wi-Fi 断开时会自动恢复。' : '正在等待 C3 热点恢复。';
  const link = $('wifi-access-link');
  $('wifi-domain').hidden = !(hasAddress && state.mdns_ready && state.local_hostname === 'zzb.local');
  $('wifi-access').hidden = !hasAddress;
@@ -1768,7 +1782,7 @@ function renderNetworkGuide(state) {
   $('network-guide-title').textContent = needsPassword ? '第 1 步 · 修改热点密码' : '第 2 步 · 连接 Wi-Fi';
   $('network-guide-message').textContent = needsPassword
    ? '已连接 C3。请先修改 TCAN 热点的初始密码 admin123456，保存后使用新密码重新连接。'
-   : '热点密码已设置。请扫描或手动添加路由器、手机热点，输入 Wi-Fi 密码连接；连接成功后，使用 http://zzb.local 访问。';
+   : '热点密码已设置。请扫描或手动添加路由器、手机热点。连接成功后，使用页面显示的 IP 地址或 http://zzb.local 访问。';
   $('network-guide-action').textContent = needsPassword ? '修改热点密码' : '设置 Wi-Fi';
   $('network-guide-action').setAttribute('href',needsPassword ? '#devices' : '#wireless');
  }
@@ -1857,7 +1871,7 @@ $('update-upload').onclick = async () => {
    let detail = updateErrors[result.error] || result.error || '上传失败。';
    if (Number.isInteger(result.received_bytes)) detail += ` 已接收 ${result.received_bytes} / ${result.expected_bytes} 字节。`;
    if (Number.isInteger(result.rp_error) && result.rp_error >= 0) {
-    const reasons = {9:'ROM 选择更新分区失败',10:'目标分区与当前分区冲突或容量不符',11:'启动标识、停机状态或 OTA 能力不符',12:'已有更新会话或包头无效'};
+    const reasons = {1:'试运行确认失败',9:'ROM 选择更新分区失败',10:'目标分区与当前分区冲突或容量不符',11:'启动标识、停机状态或 OTA 能力不符',12:'已有更新会话或包头无效',13:'无法确认启动分区'};
     detail += ` RP 错误码 ${result.rp_error}${reasons[result.rp_error] ? '（'+reasons[result.rp_error]+'）' : ''}。`;
    }
    if (Number.isInteger(result.rp_result) && result.rp_result >= 0) detail += ` 回执码 ${result.rp_result}。`;

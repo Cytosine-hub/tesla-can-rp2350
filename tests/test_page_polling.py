@@ -36,6 +36,17 @@ const device={
 const rows=Object.fromEntries(qualityRows(device,100000));
 assert.equal(rows['主控状态'],'在线');
 assert.equal(rows['最近断开原因码'],'202');
+assert.equal(rows['本次诊断连接'],'未知');
+assert.ok(!('直连期间重试外部 Wi-Fi' in rows));
+Object.assign(device,{access_via:'ap',station_enabled:true,direct_retries:2,
+ last_direct_retry_ms:1000,ap_departures:1,ap_last_departure_ms:700});
+const direct=Object.fromEntries(qualityRows(device,100000));
+assert.equal(direct['本次诊断连接'],'直连 C3 热点');
+assert.equal(direct['外部 Wi-Fi 自动连接'],'开');
+assert.ok(direct['直连期间重试外部 Wi-Fi'].startsWith('2 次'));
+assert.ok(direct['设备离开 C3 热点（含主动断开）'].startsWith('1 次'));
+device.access_via='sta';
+assert.equal(Object.fromEntries(qualityRows(device,100000))['本次诊断连接'],'通过外部 Wi-Fi');
 assert(rows['Wi-Fi 断开（含主动切换）'].includes(new Date(98000).toLocaleTimeString()));
 assert(!/hidden|123456|undefined|NaN/.test(JSON.stringify(rows)));
 Object.assign(device,{max_loop_ms:23,loop_stalls:0,restarts:0,rp_restarts:1,rp_status_age_ms:630,

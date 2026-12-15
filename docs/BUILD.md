@@ -75,7 +75,7 @@ sh tools/build_c3.sh
 
 本配置目标为 ESP32-C3-Zero-M：4MB Flash，USB CDC，UART RX=20/TX=21。其他 C3 板须核对 Flash 大小和引脚；可修改 `platformio.ini` 的 `PORT_C3_UART_RX/TX`。原 P4-CAN 的 `.bin` 不适用于此组合。
 
-首次使用本版（含旧版 OTA 升级）及恢复出厂后，热点为 `TCAN`，初始密码为 `admin123456`。连接后打开 `http://192.168.4.1`，先修改热点密码，使用新密码重连后配置 Wi-Fi。用户设置保存在 C3 NVS，密码只在本机 USB 控制台打印。Wi-Fi 连接成功 30 秒后关闭 C3 热点，改用 `http://zzb.local` 或当前 IP 访问；只有重启 C3 才会重新开启热点。
+全新设备、首次从无引导版本升级或恢复出厂后，连接 `TCAN`，初始密码为 `admin123456`。打开 `http://192.168.4.1` 修改热点密码，再重连并配置 Wi-Fi。用户设置保存在 C3 NVS，密码只在本机 USB 控制台打印。外部 Wi-Fi 连通后关闭 C3 热点，改用 `http://zzb.local` 或当前 IP 访问。断开后自动恢复 C3 热点，每 60 秒重试已保存的网络。
 
 ## Mac 直接管理 RP2350
 

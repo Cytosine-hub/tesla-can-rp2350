@@ -6,9 +6,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 class OtaPartitionTests(unittest.TestCase):
-    def test_begin_accepts_b_and_rejects_invalid_destinations(self):
+    def test_boot_and_update_partition_guards(self):
         source = (ROOT/'firmware/rp2350/src/ota_update.cpp').read_text()
-        command = source[source.index('Packet status('):source.index('void service(')]
+        command = source[source.index('bool active()'):source.index('void service(')]
         harness = r"""
 #include "tesla_port/update_model.hpp"
 #include <cassert>
@@ -28,12 +28,30 @@ static uint8_t work[4096],block[512],first[256],readback[256];
 static uint32_t running=0x10002000,target,session,received,total,lastAt,rebootAt,blocks,erased;
 static unsigned used,state,error,resets;
 static int sha,romResult=1;
-static uint32_t sector=512;
+static uint32_t sector=512,span=495;
 static UpdateHeader header;
-static bool active(){return state==1||state==2;}
+// Pico SDK 2.3.0 returns true on success. On failure it leaves info untouched.
+struct boot_info_t { int8_t partition; uint8_t boot_type; };
+static constexpr int BOOTROM_OK=0, BOOT_TYPE_FLASH_UPDATE=4, BOOT_TYPE_CHAINED_FLAG=0x80;
+static int tableResult,bootRead=1,buyResult,safeResult;
+static boot_info_t info{0,0};
+static intptr_t mapped;
+static unsigned buys;
+static int rom_load_partition_table(uint8_t*,size_t,bool){return tableResult;}
+static intptr_t rom_flash_runtime_to_storage_addr(uintptr_t address){
+ assert(address==0x10000000);return mapped;
+}
+static int rom_get_boot_info(boot_info_t* out){if(bootRead)*out=info;return bootRead;}
+struct rom_helper_explicit_buy_params_t{uint8_t* buffer;size_t size;int* res;};
+static void rom_helper_explicit_buy(void* arg){
+ ++buys;*static_cast<rom_helper_explicit_buy_params_t*>(arg)->res=buyResult;
+}
+static int flash_safe_execute(void (*fn)(void*),void* arg,int){
+ if(!safeResult)fn(arg);return safeResult;
+}
 static void multicore_reset_core1(){++resets;}
 static int rom_get_uf2_target_partition(uint8_t*,size_t,uint32_t,resident_partition_t* p){
- p->permissions_and_location=sector|((sector+495)<<13);return romResult;
+ p->permissions_and_location=sector|((sector+span)<<13);return romResult;
 }
 #define SHA256_BIG_ENDIAN 0
 #define CFLASH_OP_VALUE_PROGRAM 1
@@ -71,14 +89,53 @@ int main(){
  uint8_t h[64]{};std::memcpy(h,"TPFW",4);std::memcpy(h+4,kProjectUpdateId,16);
  h[20]=h[21]=h[22]=1;put32(h+24,512);put32(h+60,crc32(h,60));
  UpdateRequest r{1,123,9,0,64,h};
+ UpdateRequest rollback{5,123};
+ const uint32_t slots[]={0x10002000,0x10200000};
+ auto blocked=[&](){
+   const auto before=buys,previousResets=resets;
+   bootHealth();
+   const auto packet=status(7,123,true);
+   assert(updateStateValid(packet)&&packet.payload[3]==0&&packet.payload[2]==13);
+   assert(!capable&&!get32(packet.payload+24)&&buys==before);
+   assert(!command(r,123,80)&&!command(rollback,123,80));
+   assert(error==13&&resets==previousResets&&!active());
+ };
+ for(int slot:{0,1}){
+   mapped=slots[slot];info={int8_t(slot),BOOT_TYPE_FLASH_UPDATE};
+   bootRead=0;blocked();
+   mapped=-1;blocked();
+   bootRead=1;blocked();
+   mapped=slots[1-slot];blocked();
+   mapped=slots[slot];tableResult=-1;blocked();tableResult=0;
+   for(int other:{-1,2}){info.partition=int8_t(other);blocked();}
+   info={int8_t(slot),0};bootHealth();
+   assert(capable&&running==slots[slot]&&!error);
+   assert(command(rollback,123,90)&&target==slots[1-slot]);
+   state=0;rebootAt=0;halted=false;
+   const auto before=buys;
+   info.boot_type=BOOT_TYPE_FLASH_UPDATE | BOOT_TYPE_CHAINED_FLAG;
+   bootHealth();
+   assert(buys==before+1&&capable&&!error&&running==slots[slot]);
+   buyResult=-1;bootHealth();assert(!capable&&error==1);buyResult=0;
+   assert(!command(r,123,80)&&!command(rollback,123,80)&&error==1);
+   safeResult=-1;bootHealth();assert(!capable&&error==1);safeResult=0;
+ }
+ resets=0;info={0,0};mapped=slots[0];bootHealth();
  assert(command(r,123,100)&&target==0x10200000&&resets==1&&state==1&&error==0);
- state=0;running=0x10200000;romResult=0;sector=2;
+ state=0;info={1,0};mapped=slots[1];bootHealth();romResult=0;sector=2;
  assert(command(r,123,101)&&target==0x10002000&&resets==2);
  state=0;romResult=-5;
  assert(!command(r,123,102)&&error==9&&resets==2);
  state=0;romResult=1;sector=512;
  assert(!command(r,123,103)&&error==10&&resets==2);
- state=0;sector=100;
+ sector=2; // Correct address, wrong partition index.
+ assert(!command(r,123,103)&&error==10&&resets==2);
+ romResult=0;
+ for(int invalidSpan:{-2,494,496}){
+   span=invalidSpan;
+   assert(!command(r,123,103)&&error==10&&resets==2);
+ }
+ span=495;sector=100;
  assert(!command(r,123,104)&&error==10&&resets==2);
  state=0;held=false;
  assert(!command(r,123,105)&&error==11&&resets==2);
@@ -89,6 +146,36 @@ int main(){
             src.write_text(harness+command+cases)
             subprocess.run(['c++','-std=c++17','-I',str(ROOT/'common/include'),str(src),'-o',str(out)],check=True)
             subprocess.run([str(out)],check=True)
+
+    def test_partition_failure_message_and_controls(self):
+        html=(ROOT/'web/index.html').read_text()
+        controls=html[html.index('function updateControls()'):html.index('function renderWiFi(')]
+        js=r"""
+const assert=require('node:assert/strict');
+const fields={}, $=key=>fields[key]??={dataset:{}};
+const wifiControls=()=>{},updateHotspotControls=()=>{};
+const current={boot_id:17},systemState={supported:true,boot_id:17,hold:true};
+const fresh=true,maintenanceBusy=false,otaReading=false,firmwareTransfer=false;
+const otaState={supported:true,rp_capabilities:0,c3_rollback_available:true};
+$('update-target').value='1';
+$('update-file').files=[{}];
+""" + controls + r"""
+for(const [err,message] of [[13,/无法确认.*启动分区/],[1,/试运行确认失败/],[undefined,/未读到/],[0,/尚未安装 A\/B/]]){
+ otaState.rp_error=err;
+ updateControls();
+ assert.match($('update-info').textContent,message);
+ assert.ok($('update-upload').disabled && $('update-rollback').disabled);
+}
+otaState.rp_error=13;
+$('update-target').value='2';
+updateControls();
+assert.ok(!$('update-upload').disabled && !$('update-rollback').disabled);
+otaState.rp_capabilities=7;otaState.rp_error=0;
+$('update-target').value='1';
+updateControls();
+assert.ok(!$('update-upload').disabled && !$('update-rollback').disabled);
+"""
+        subprocess.run(['node','-e',js],check=True)
 
     def test_display_uses_reported_versions(self):
         html=(ROOT/'web/index.html').read_text()

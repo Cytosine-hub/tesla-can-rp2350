@@ -8,7 +8,7 @@
 struct StationQuality {
   std::atomic<uint32_t> losses{0},lastLoss{0};
   std::atomic<unsigned> reason{0};
-  bool hadIp=false; // event task only
+  std::atomic<bool> hadIp{false};
   void acquired(){hadIp=true;}
   void disconnected(uint32_t now,unsigned code){
     if(!hadIp)return;

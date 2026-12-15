@@ -31,12 +31,32 @@ static bool process(){const uint32_t index=blocks;if(!updateUf2Block(block,index
 }
 #endif
 bool active(){return state==1||state==2;}
+#ifdef PORT_ENABLE_OTA
+static constexpr uint32_t kSlots[]={0x10002000u,0x10200000u};
+static constexpr uint8_t kBootSlotUnknown=13;
+#endif
 void bootHealth(){
 #ifdef PORT_ENABLE_OTA
   // Before core1 launch: all TXD pins have already been driven recessive.
-  rom_load_partition_table(work,sizeof(work),false);const intptr_t address=rom_flash_runtime_to_storage_addr(0x10000000);
-  boot_info_t info{};const int infoResult=rom_get_boot_info(&info);running=uint32_t(address);if(!infoResult&&(info.partition==0||info.partition==1))running=info.partition==0?0x10002000:0x10200000;capable=running==0x10002000||running==0x10200000;
-  if(capable&&rom_get_last_boot_type()==BOOT_TYPE_FLASH_UPDATE){int result=-1;rom_helper_explicit_buy_params_t p{work,sizeof(work),&result};const int safe=flash_safe_execute(rom_helper_explicit_buy,&p,500);if(safe||result){error=1;capable=false;}}
+  capable=false;
+  running=0;
+  error=kBootSlotUnknown;
+  if(rom_load_partition_table(work,sizeof(work),false)!=BOOTROM_OK)return;
+  // rom_get_boot_info returns true on success and leaves info untouched on failure.
+  // Require the boot partition and the physical XIP mapping to agree before buy.
+  boot_info_t info{};
+  if(!rom_get_boot_info(&info)||(info.partition!=0&&info.partition!=1))return;
+  const uint32_t slot=kSlots[info.partition];
+  if(rom_flash_runtime_to_storage_addr(0x10000000u)!=intptr_t(slot))return;
+  running=slot;
+  if((info.boot_type & ~BOOT_TYPE_CHAINED_FLAG)==BOOT_TYPE_FLASH_UPDATE){
+    int result=-1;
+    rom_helper_explicit_buy_params_t p{work,sizeof(work),&result};
+    const int safe=flash_safe_execute(rom_helper_explicit_buy,&p,500);
+    if(safe||result){error=1;return;}
+  }
+  error=0;
+  capable=true;
 #endif
 }
 Packet status(uint16_t seq,uint32_t boot,bool withVersion){
@@ -53,15 +73,19 @@ Packet status(uint16_t seq,uint32_t boot,bool withVersion){
   return p;
 }
 bool command(const UpdateRequest& r,uint32_t boot,uint32_t now){if(r.op==0||r.op==kReadUpdateVersion)return true;
+  if(!capable&&error)return false; // Preserve the boot failure for diagnostics.
   if(r.boot!=boot||!driver::held()||!capable){error=11;return false;}
 #ifdef PORT_ENABLE_OTA
-  if(r.op==5){if(active())return false;target=running==0x10002000?0x10200000:0x10002000;multicore_reset_core1();halted=true;state=2;rebootAt=now+300;return true;}
+  const int other=running==kSlots[0]?1:0;
+  if(r.op==5){if(active())return false;target=kSlots[other];multicore_reset_core1();halted=true;state=2;rebootAt=now+300;return true;}
   if(r.op==1){if(active()||!readUpdateHeader(r.data,r.size,header)||header.target!=1){error=12;return false;}
     resident_partition_t part{};// ROM returns a nonnegative partition index on success, including B = 1.
-    if(rom_get_uf2_target_partition(work,sizeof(work),0xe48bff59,&part)<0){error=9;return false;}
+    const int index=rom_get_uf2_target_partition(work,sizeof(work),0xe48bff59,&part);
+    if(index<0){error=9;return false;}
     const uint32_t begin=(part.permissions_and_location&PICOBIN_PARTITION_LOCATION_FIRST_SECTOR_BITS)>>PICOBIN_PARTITION_LOCATION_FIRST_SECTOR_LSB;
     const uint32_t end=(part.permissions_and_location&PICOBIN_PARTITION_LOCATION_LAST_SECTOR_BITS)>>PICOBIN_PARTITION_LOCATION_LAST_SECTOR_LSB;
-    target=0x10000000+begin*4096;if(target==running||(target!=0x10002000&&target!=0x10200000)||(end-begin+1)*4096<1984*1024||header.size/2>1984*1024){error=10;return false;}
+    if(index!=other||0x10000000u+begin*4096!=kSlots[other]||end!=begin+495||header.size/2>1984*1024){error=10;return false;}
+    target=kSlots[other];
     multicore_reset_core1();halted=true;used=0;blocks=erased=received=0;total=header.size;session=r.session;error=0;state=1;lastAt=now;
     if(pico_sha256_try_start(&sha,SHA256_BIG_ENDIAN,false))return fail(4);
     return true;}
@@ -71,7 +95,7 @@ bool command(const UpdateRequest& r,uint32_t boot,uint32_t now){if(r.op==0||r.op
   if(r.op==2){if(r.offset!=received||r.size>total-received)return fail(3);pico_sha256_update_blocking(&sha,r.data,r.size);
     for(unsigned n=0;n<r.size;++n){block[used++]=r.data[n];if(used==512){used=0;if(!process())return false;}}received+=r.size;lastAt=now;return true;}
   if(r.op==3){if(received!=total||used||blocks!=total/512)return fail(3);sha256_result_t digest;pico_sha256_finish(&sha,&digest);if(std::memcmp(digest.bytes,header.sha,32))return fail(7);
-    // Publish the IMAGE_DEF last. An interrupted upload never has a valid header.
+    // Write the first 256-byte page only after the payload digest matches.
     if(flash(CFLASH_OP_VALUE_PROGRAM,target,256,first)||flash(CFLASH_OP_VALUE_READ,target,256,readback)||std::memcmp(readback,first,256))return fail(6);
     state=2;rebootAt=now+300;return true;}
 #else

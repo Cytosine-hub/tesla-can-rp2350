@@ -89,6 +89,16 @@ C3 在有客户端读取旧预览接口时每秒发送一次 op8 并缓存快照
 
 当前不提供防重放或密码学认证，sequence 用于请求/回执匹配，不代表授权。HTTP 接口限制本地 Origin，Wi-Fi 使用每设备 WPA 密码，台架发送另受主控实体跳线限制。
 
+## v0.4.1 连接与分区诊断
+
+设备页复用 GET /api/system/c3 读取以下信息，首页不增加请求。
+
+- access_via 根据本次 HTTP 请求的本地接口地址确定。ap 代表直连管理热点，sta 代表经外部 Wi-Fi 访问，null 表示无法确认。这仅描述当前诊断请求。
+- station_enabled 表示外部 Wi-Fi 自动连接开关。direct_retries 和 last_direct_retry_ms 记录有直连客户端时自动重试外部网络的次数及最近时刻。
+- ap_departures 和 ap_last_departure_ms 记录所有客户端离开管理热点的次数及最近时刻，包括主动断开。重启清零，计时与 uptime_ms 相同。
+
+UpdateState 的错误码 13 表示无法确认启动分区。此时能力位和当前运行槽地址为 0，读版本与状态仍可用。协议帧长度和版本保持不变。
+
 ## v0.4.0 双板监测
 
 RP2350 每 2 秒随一份 UART Status 发送一份可丢弃的 SystemState 子类型 4。只发往 C3，使用原来的帧长、COBS 和 CRC 校验规则。载荷固定 64 字节，序号独立递增，不是系统命令回包，不能满足 ACK 或停机条件。OTA 期间或发送队列余量不足时跳过。C3 只接收与最近有效 Status 的启动标识和运行时间均一致的样本，切换主控启动标识后丢弃旧样本。旧版主控无需响应额外命令。
@@ -199,7 +209,7 @@ C3: /api/advanced/schema、/api/advanced，/api/action，/api/research与/page�
 
 `GET /api/wifi` 还返回 `local_hostname`（`zzb.local`）及 `mdns_ready`。C3 使用 mDNS 宣告 HTTP 服务，STA 继续使用 DHCP。网页在连接成功后显示固定域名及当前 IP，域名解析依赖客户端和局域网的 mDNS 支持。
 
-首次引导版本的 `/api/wifi` 同时返回实际 AP 状态 `ap`、`password_change_required` 和 `ap_close_seconds`。初始密码未更改时，`POST /api/wifi` 返回 `change_hotspot_password_first`；`POST /api/wifi/ap` 不接受继续使用初始密码。热点配置增加引导版本字节，旧版配置首次启动迁移到公开初始热点，并清除旧 STA 设置，后续不重复迁移。STA 连续连接 30 秒后关闭 AP，维护、OTA 或试运行暂停计时；已关闭 AP 只能通过重启恢复。
+首次引导版本的 `/api/wifi` 同时返回实际 AP 状态 `ap`、`password_change_required` 和 `ap_close_seconds`。初始密码未更改时，`POST /api/wifi` 返回 `change_hotspot_password_first`；`POST /api/wifi/ap` 不接受继续使用初始密码。热点配置增加引导版本字节，旧版配置首次启动迁移到公开初始热点，并清除旧 STA 设置，后续不重复迁移。从 v0.4.1 起，ap_close_seconds 固定为 0。STA 获得 IP 后关闭 AP，断开时恢复 AP。关闭自动连接或移除最后一组网络后保留 AP。自动重试间隔为 60 秒。
 
 更新包和试运行边界见OTA.md。协议CRC、序号和TPFW SHA均不构成固件来源认证。网页同源策略允许AP或已连接STA的实际IP，以及mDNS启动成功时的固定域名`zzb.local`，不接受任意Host；Origin仍须与请求Host相符。
 
