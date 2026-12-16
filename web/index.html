@@ -638,6 +638,7 @@ function businessControls(){
  });
 }
 function controls(){
+ serviceLogControls();
  businessControls();advancedControls();researchControls();if(systemState)renderSystem(systemState);else updateControls();
  document.querySelectorAll('[data-control]').forEach(e=>e.disabled=busy||maintenanceBusy||firmwareTransfer||!fresh);
  for(let b=0;b<3;b++){
@@ -900,7 +901,7 @@ async function applyBusiness(off=false){
 $('business-apply').addEventListener('click',()=>applyBusiness());$('business-off').addEventListener('click',()=>applyBusiness(true));
 let advancedSchemaLoading=false;
 let advancedSchema=null,advancedCurrent=null,advancedFresh=false,advancedDirty=false,researchState=null,researchFresh=false,researchBusy=false;
-const advancedFlags=['manual_blinker','door_cancel','window','summon_heartbeat','input_enabled','torque_right_scroll','right_periodic'];
+const advancedFlags=['manual_blinker','door_cancel','window','summon_heartbeat','input_enabled','torque_right_scroll','right_periodic','service_restore_burst'];
 function advancedControls(){document.querySelectorAll('[data-advanced]').forEach(e=>e.disabled=busy||firmwareTransfer||!fresh||!advancedFresh);}
 function researchControls(){document.querySelectorAll('[data-research]').forEach(e=>e.disabled=busy||firmwareTransfer||researchBusy||!fresh||!researchFresh);if(!researchFresh||firmwareTransfer)return;$('research-download').disabled=researchBusy||researchState.active||!researchState.stored;$('research-mark').disabled=researchBusy||!researchState.active;$('research-stop').disabled=researchBusy||!researchState.active;}
 async function loadAdvancedSchema(){if(document.hidden||advancedSchema||advancedSchemaLoading)return;advancedSchemaLoading=true;try{const r=await fetch('/api/advanced/schema');if(!r.ok)return;const schema=await r.json();if(schema.schema!==1||schema.size!==128)return;advancedSchema=schema;
@@ -1212,6 +1213,7 @@ function refreshVisiblePage() {
  }
 }
 function pageVisibilityChanged() {
+ if(document.hidden)cancelServiceLog();
  stopStatusLoop();pollController?.abort();qualityController?.abort();
  resetHomeSync();
  clearTimeout(statusExpiry);statusExpiry=null;statusFailures=0;
@@ -2047,6 +2049,9 @@ const detailDefinitions = [
   id:'service', title:'服务模式', description:'向主控提交服务模式请求，或配置服务恢复策略。',
   sections:[card(actions('服务模式',[[17,'进入服务模式']]),
    switches(19,'服务恢复','按车型和主控条件处理'),
+   choice('service_restore_mode','恢复模式','前一个值为能力字段，后一个值为基础配置',[[0,'3 / 3（默认）'],[1,'2 / 2'],[2,'能力 3 · 保留基础配置'],[3,'能力 2 · 保留基础配置']],{domain:'advanced'}),
+   toggle('service_restore_burst','每 100 毫秒补发','默认关闭。须同时开启服务恢复；原车报文中断超过 2.5 秒后停止。',{domain:'advanced'}),
+   {kind:'service-log'},
    stats('', ['模块状态','reason:19'],['业务决策','count:19']))]
  }
 ];
@@ -2213,7 +2218,69 @@ function addDetailLink(row,container) {
  item.append(settingCopy(row.text),makeNode('span',null,'›'));
  container.append(item);
 }
+// Service capture is explicitly requested. No timer queries the boards.
+let serviceLogUi=null,serviceLogJob=null;
+function serviceLogControls(){
+ if(!serviceLogUi)return;
+ const disabled=busy||maintenanceBusy||firmwareTransfer||!fresh||!businessCurrent?.settings?.vehicle;
+ serviceLogUi.start.disabled=disabled||!!serviceLogJob;
+ serviceLogUi.download.disabled=disabled||!serviceLogJob?.owned||serviceLogJob.reading;
+}
+function freeServiceLog(job){
+ if(!job?.owned||current?.boot_id!==job.boot)return;
+ job.owned=false;
+ void fetch('/api/system/rp',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({op:15,argument:0}),keepalive:true}).catch(()=>{});
+}
+function cancelServiceLog(){
+ const job=serviceLogJob;if(!job)return;
+ serviceLogJob=null;job.cancelled=true;freeServiceLog(job);serviceLogControls();
+ if(serviceLogUi)serviceLogUi.note.textContent='已停止记录。';
+}
+function addServiceLog(container){
+ const buttons=makeNode('div','row mt'),start=makeNode('button',null,'开始记录原始报文'),download=makeNode('button',null,'停止并下载 CSV');
+ const note=makeNode('p','detail-note','仅记录底盘原始服务报文，最多 64 条、30 秒。下载或离开此页后释放内存，未下载记录最多保留两分钟。');
+ serviceLogUi={start,download,note};buttons.append(start,download);container.append(buttons,note);
+ start.onclick=async()=>{
+  if(serviceLogJob)return;
+  const job=serviceLogJob={boot:current?.boot_id,owned:false,cancelled:false,reading:false};serviceLogControls();
+  try{
+   const state=await readJson('/api/system/rp',{op:15,argument:1});
+   if(state.kind!=='service'||state.boot_id!==job.boot||!state.allocated)throw Error('记录未确认，请核对主控版本。');
+   job.owned=true;
+   if(job.cancelled||document.hidden||activeScreen!=='feature-service'){freeServiceLog(job);return;}
+   note.textContent='正在记录原始报文，30 秒后自动停止。可随时点「停止并下载 CSV」。';
+  }catch(error){if(serviceLogJob===job)serviceLogJob=null;note.textContent=error.message;}
+  finally{serviceLogControls();}
+ };
+ download.onclick=async()=>{
+  const job=serviceLogJob;if(!job?.owned||job.reading)return;job.reading=true;serviceLogControls();
+  try{
+   const state=await readJson('/api/system/rp',{op:15,argument:2});
+   if(state.kind!=='service'||state.boot_id!==job.boot||!state.allocated)throw Error('记录已释放，请重新开始。');
+   const rows=['timestamp_ms,epoch,bus,id,dlc,data,das_autopilot,das_autopilot_base'];
+   let index=0;
+   while(index<state.total){
+    if(job.cancelled||document.hidden||activeScreen!=='feature-service')throw Error('已停止下载。');
+    const page=await readJson('/api/system/service?index='+index);
+    if(page.kind!=='service'||page.boot_id!==job.boot||page.recording||page.total!==state.total||page.index!==index||!Array.isArray(page.rows)||!page.rows.length||page.rows.length>8||index+page.rows.length>state.total)throw Error('记录已变化，请重新开始。');
+    for(const row of page.rows){
+     if(!/^[0-9A-F]{12}$/.test(row.data))throw Error('记录格式不正确。');
+     const b=Number.parseInt(row.data.slice(0,2),16);rows.push([row.at_ms,row.epoch,row.bus,'0x331',6,row.data,b&7,(b>>3)&7].join(','));
+    }
+    index+=page.rows.length;
+   }
+   if(job.cancelled||document.hidden||activeScreen!=='feature-service')throw Error('已停止下载。');
+   const url=URL.createObjectURL(new Blob([rows.join('\n')+'\n'],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');
+   a.href=url;a.download='TeslaCAN-service-0x331.csv';a.click();URL.revokeObjectURL(url);
+   note.textContent='已导出 '+state.total+' 条记录，记录内存已释放。';
+  }catch(error){note.textContent=error.message;}
+  finally{if(serviceLogJob===job)serviceLogJob=null;freeServiceLog(job);serviceLogControls();}
+ };
+ serviceLogControls();
+}
+
 function addDetailRow(row,container,message,group) {
+ if(row.kind==='service-log'){addServiceLog(container);return;}
  if (row.kind === 'link') {addDetailLink(row,container);return;}
  if (row.kind === 'stats') {
   if (row.title) container.append(makeNode('h2','detail-title',row.title));
@@ -2568,7 +2635,7 @@ window.addEventListener('focus',()=>{
 if (landscape.addEventListener) landscape.addEventListener('change',syncInstrumentDisplay);
 else landscape.addListener(syncInstrumentDisplay);
 document.addEventListener('visibilitychange',syncInstrumentDisplay);
-window.addEventListener('pagehide',()=>{ pageAway=true;syncInstrumentDisplay(); });
+window.addEventListener('pagehide',()=>{ cancelServiceLog();pageAway=true;syncInstrumentDisplay(); });
 window.addEventListener('pageshow',()=>{ pageAway=false;syncInstrumentDisplay(); });
 function navigateFromHash() {
  const hash = location.hash.slice(1);
@@ -2581,6 +2648,7 @@ function navigateFromHash() {
   resetHomeSync();
   renderSystem({supported:false});
  }
+ if(activeScreen==='feature-service' && active!==activeScreen)cancelServiceLog();
  activeScreen = active;
  if(active!=='home' && current?.compact){fresh=false;controls();}
  for (const [name,panel] of screens) panel.hidden = name !== active;

@@ -3,9 +3,9 @@
 #include <cstdint>
 #include <cstddef>
 namespace tesla_port {
-enum class AdvancedField:uint8_t { ManualBlinker, BlinkerTxMode, CancelSeconds, DoorCancel, Window, SummonHeartbeat, HeartbeatValue, InputEnabled, InputMode, TorqueRightScroll, RightPeriodic, TorqueInterval, Tsl9Interval, ScrollPattern, HWaitMin, HWaitMax, HRampInMin, HRampInMax, HInteractMin, HInteractMax, HRampOutMin, HRampOutMax, HRefractoryMin, HRefractoryMax, HPeakMin, HPeakMax, HCorrectionMin, HCorrectionMax, HCarrierMin, HCarrierMax, HHo1, HHo2, HStopSpeed, HMoveSpeed, HMoveConfirm, HRescueDelay, HHoPolicy, HRescue, HDirection, HCorrectionProbability, HOverride, TorqueA, TorqueB0, TorqueB1, TorqueB2, TorqueB3, TorqueStepMs, TorqueCMin, TorqueCMax, TorqueCStep, Count };
+enum class AdvancedField:uint8_t { ManualBlinker, BlinkerTxMode, CancelSeconds, DoorCancel, Window, SummonHeartbeat, HeartbeatValue, InputEnabled, InputMode, TorqueRightScroll, RightPeriodic, TorqueInterval, Tsl9Interval, ScrollPattern, HWaitMin, HWaitMax, HRampInMin, HRampInMax, HInteractMin, HInteractMax, HRampOutMin, HRampOutMax, HRefractoryMin, HRefractoryMax, HPeakMin, HPeakMax, HCorrectionMin, HCorrectionMax, HCarrierMin, HCarrierMax, HHo1, HHo2, HStopSpeed, HMoveSpeed, HMoveConfirm, HRescueDelay, HHoPolicy, HRescue, HDirection, HCorrectionProbability, HOverride, TorqueA, TorqueB0, TorqueB1, TorqueB2, TorqueB3, TorqueStepMs, TorqueCMin, TorqueCMax, TorqueCStep, ServiceRestoreMode, ServiceRestoreBurst, Count };
 struct AdvancedFieldDescriptor {const char* key;const char* label;uint32_t initial,minimum,maximum;uint8_t offset,width;};
-constexpr size_t kAdvancedSettingsSize=128,kAdvancedUsedBytes=84;
+constexpr size_t kAdvancedSettingsSize=128,kAdvancedUsedBytes=86;
 constexpr AdvancedFieldDescriptor kAdvancedFields[]={
  {"manual_blinker", "手动打灯预览", 0u, 0u, 1u, 1, 1},
  {"blinker_tx_mode", "打灯方式 0单次/1脉冲/255车型默认", 255u, 0u, 255u, 2, 1},
@@ -57,5 +57,7 @@ constexpr AdvancedFieldDescriptor kAdvancedFields[]={
  {"torque_c_min", "Torque C下限raw", 2200u, 0u, 4093u, 78, 2},
  {"torque_c_max", "Torque C上限raw", 2230u, 0u, 4093u, 80, 2},
  {"torque_c_step", "Torque C最大步长", 15u, 1u, 4093u, 82, 2},
+ {"service_restore_mode", "服务恢复模式", 0u, 0u, 3u, 84, 1},
+ {"service_restore_burst", "服务恢复 100 毫秒补发", 0u, 0u, 1u, 85, 1},
 };
 }

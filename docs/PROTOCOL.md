@@ -225,3 +225,11 @@ C3: /api/advanced/schema、/api/advanced，/api/action，/api/research与/page�
 SystemState 状态包仍为64字节，payload[2]的 bit5 为静默测试状态，bit6 标识支持静默总锁，bit7 标识支持关闭静默后全业务真实发送。bit4 execution 表示真实业务 sink 已启用；它不代表任何功能必定已发送或车辆已接受。新管理端要求 bit6/bit7 同时存在才允许切换，避免误把旧“只解锁但不接通发送”的固件当成新版。旧管理端会拒绝新状态包，需配套升级 RP2350/C3/主机工具。
 
 op14 需携带当前 boot_id、argument 严格为0或1，沿用 COBS+CRC32、sequence 回执及500ms跨核时效。关闭时所有非Disabled端口转Vehicle，保留各路bitrate；开启时所有非Disabled端口转Silent。双向切换均清队列、变更epoch，不补发旧帧。Hold期间拒绝关闭静默测试；重启、Resume、Reinitialize恢复开启。详情见 [SILENT_TEST.md](SILENT_TEST.md)。
+
+## 服务恢复扩展（v0.4.3）
+
+AdvancedSettings 仍为 128 字节、schema 1，AdvancedSnapshot 仍为 192 字节。原保留字节 84 为 service_restore_mode，允许 0..3，默认 0；85 为 service_restore_burst，允许 0..1，默认 0。原字段位置不变，旧配置的保留字节为零，会恢复默认行为。0/1 模式分别使用 (byte0 & 0xC0) | 0x1B/0x12，2/3 模式分别使用 (byte0 & 0xF8) | 3/2。
+
+SystemCommand op15 控制一次临时记录，argument 0 释放、1 分配并开始、2 冻结。op16 按 argument 0..64 读取分页。均需当前 boot_id，沿用 CRC 和 sequence 回执，不写 Flash。HTTP POST /api/system/rp 的 op15 必须显式提供 argument，GET /api/system/service?index=0 用于分页。开始记录还须已配置车型，分配失败或已有记录返回 Busy。
+
+响应为 SystemState 子类 4，20 字节头，随后最多八条 16 字节记录。头部字节 2 为条数，3 为记录长度，4..7 boot_id，8..11 index，12..15 total（最多64），16 的 bit0 表示记录中、bit1 表示缓冲已分配，17..19 保留为0。记录的 0..3 为源时间、4..7 为总线 epoch、8..13 为六字节原始0x331、14 为物理总线、15 保留为0。下载前先冻结，分页期间核对 boot_id 与总条数。记录仅存在主控 RAM 中，浏览器离开页面时请求释放，丢失释放请求时由主控租期兜底。

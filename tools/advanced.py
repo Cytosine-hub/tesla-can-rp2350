@@ -2,7 +2,7 @@
 import struct
 from advanced_fields import SCHEMA
 SIZE=SCHEMA['size']
-FLAGS=('manual_blinker','door_cancel','window','summon_heartbeat','input_enabled','torque_right_scroll','right_periodic')
+FLAGS=('manual_blinker','door_cancel','window','summon_heartbeat','input_enabled','torque_right_scroll','right_periodic','service_restore_burst')
 def defaults():return {f['key']:f['default'] for f in SCHEMA['fields']}
 def validate(s):
     if not isinstance(s,dict) or set(s)!={f['key'] for f in SCHEMA['fields']}:raise ValueError('advanced fields')

@@ -191,7 +191,7 @@ async function fetch(){
         page=(ROOT/'web/index.html').read_text()
         source=page[page.index('// Home configuration is'):page.index("$('profile').addEventListener")]
         harness=r'''
-const assert=require('node:assert/strict');
+const assert=require('node:assert/strict');function cancelServiceLog(){}
 let instrument=false,boot=10,linked=true,failBusiness=0,failSchema=0;
 let businessSchema=null,businessCurrent=null,systemState=null;
 const businessControls=()=>{},silentControls=()=>{},renderQuickControls=()=>{};

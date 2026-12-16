@@ -8,7 +8,7 @@ int main(){SystemCommand read;assert(readSystemCommand(systemCommandPacket({4,7,
   for(uint32_t enabled=0;enabled<2;++enabled)assert(readSystemCommand(systemCommandPacket({14,enabled,123},1),read));
   assert(!readSystemCommand(systemCommandPacket({14,2,123},1),read));
   assert(!readSystemCommand(systemCommandPacket({14,1,0},1),read));
-  assert(!readSystemCommand(systemCommandPacket({15,0,123},1),read));
+  assert(!readSystemCommand(systemCommandPacket({17,0,123},1),read));
   SystemState safety;auto safetyPacket=systemStatePacket(safety,1);
   assert((safetyPacket.payload[2]&128)==128); // real test semantics capability
   assert(systemResponseValid(safetyPacket)&&(safetyPacket.payload[2]&96)==96);

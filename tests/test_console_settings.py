@@ -84,6 +84,7 @@ int main() {
   std::memset(flash, 0xff, sizeof(flash));
   const auto defaults = reboot();
   assert(!defaults.can.silent && defaults.can.modes[0] == Mode::Vehicle);
+  assert(defaults.advanced[AdvancedField::ServiceRestoreMode]==0 && defaults.advanced[AdvancedField::ServiceRestoreBurst]==0);
   auto s = defaults;
   s.can.setSilent(true);
   tearProgram = true;
@@ -105,6 +106,8 @@ int main() {
   s.business[BusinessField::Turn] = 1;
   s.business[BusinessField::PreviewMask] = featureBit(Feature::AutoBlinker)|featureBit(Feature::ServiceSettings);
   s.advanced[AdvancedField::ManualBlinker] = 1;
+  s.advanced[AdvancedField::ServiceRestoreMode] = 2;
+  s.advanced[AdvancedField::ServiceRestoreBurst] = 1;
   assert(console::save(s));
   auto restored = reboot();
   assert(!restored.can.silent && restored.can.bitrates[1] == 250000);
@@ -114,6 +117,7 @@ int main() {
   assert(restored.researchMode == 3 && restored.researchPre == 3500 && restored.researchPost == 6000);
   assert(restored.businessConfigured && restored.business[BusinessField::PreviewMask] == s.business[BusinessField::PreviewMask]);
   assert(restored.advanced[AdvancedField::ManualBlinker] == 1);
+  assert(restored.advanced[AdvancedField::ServiceRestoreMode]==2 && restored.advanced[AdvancedField::ServiceRestoreBurst]==1);
 
   // Older records migrate the decoder only, preserving driving settings.
   console::Page legacyPage;

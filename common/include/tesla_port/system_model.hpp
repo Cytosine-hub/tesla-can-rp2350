@@ -4,12 +4,14 @@
 namespace tesla_port {
 struct SystemCommand {uint8_t op=0;uint32_t argument=0,boot=0;};
 inline Packet systemCommandPacket(const SystemCommand& c,uint16_t sequence){Packet p;p.type=PacketType::SystemCommand;p.sequence=sequence;p.size=12;p.payload[0]=1;p.payload[1]=c.op;put32(p.payload+4,c.argument);put32(p.payload+8,c.boot);return p;}
-inline bool readSystemCommand(const Packet& p,SystemCommand& out){if(p.type!=PacketType::SystemCommand||p.size!=12||p.payload[0]!=1||p.payload[1]>14||p.payload[2]||p.payload[3])return false;
+inline bool readSystemCommand(const Packet& p,SystemCommand& out){if(p.type!=PacketType::SystemCommand||p.size!=12||p.payload[0]!=1||p.payload[1]>16||p.payload[2]||p.payload[3])return false;
   SystemCommand c{p.payload[1],get32(p.payload+4),get32(p.payload+8)};
   if(c.op==0){if(c.argument||c.boot)return false;}
   else if(c.op==4){if(!c.boot||!c.argument||c.argument>7)return false;}
   else if(c.op==9||c.op==11||c.op==14){if(!c.boot||c.argument>1)return false;}
   else if(c.op==10||c.op==13){if(c.argument>64)return false;}
+  else if(c.op==15){if(!c.boot||c.argument>2)return false;}
+  else if(c.op==16){if(!c.boot||c.argument>64)return false;}
   else if(c.argument||!c.boot)return false;
   out=c;return true;
 }
@@ -50,6 +52,12 @@ inline Packet systemStatePacket(const SystemState& s,uint16_t sequence){Packet p
 inline bool systemResponseValid(const Packet& p){if(p.type!=PacketType::SystemState||p.size<20||p.payload[0]!=1)return false;const auto* d=p.payload;
   if(d[1]==1){if(p.size!=64||((d[2]&160)&&!(d[2]&64))||d[3]>7||get32(d+32)>64)return false;for(unsigned n=40;n<=48;++n)if(d[n]>29)return false;for(unsigned n=49;n<64;++n)if(d[n])return false;return true;}
   const auto index=get32(d+8),total=get32(d+12);
+  if(d[1]==4){
+    if(d[2]>8||d[3]!=16||p.size!=20+16*d[2]||total>64||index>total||d[2]>total-index||d[16]>3||d[16]==1||d[17]||d[18]||d[19])return false;
+    if(!(d[16]&2)&&total)return false;
+    for(unsigned n=0;n<d[2];++n){const auto* r=d+20+16*n;if(!get32(r+4)||r[14]>2||r[15])return false;}
+    return true;
+  }
   if((d[1]!=2&&d[1]!=3)||d[2]>8||d[3]!=24||p.size!=20+24*d[2]||total>64||
      index>total||d[2]>total-index)return false;
   for(unsigned n=16;n<20;++n)if(d[n])return false;

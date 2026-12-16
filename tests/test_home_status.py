@@ -96,6 +96,7 @@ const elements={'brand':{after:()=>outputInHeader=true},'home-screen':{before:()
 const $=id=>elements[id], flush=()=>new Promise(resolve=>setImmediate(resolve));
 const lock=()=>Object.assign(new EventTarget(),{releases:0,async release(){this.releases++;this.dispatchEvent(new Event('release'));}});
 function rotate(matches){mode.matches=matches;mode.dispatchEvent(new Event('change'));}
+function cancelServiceLog(){}
 function renderRoute(route){assert.equal(route,null);}
 function visibility(hidden){document.hidden=hidden;document.dispatchEvent(new Event('visibilitychange'));}
 """

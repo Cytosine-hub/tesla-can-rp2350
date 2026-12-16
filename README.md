@@ -2,7 +2,7 @@
 
 将固定版本 P4-CAN Universal 的可移植业务及管理功能移植到现有 RP2350 / Pico 2 兼容板，并使用独立 ESP32-C3 提供手机 Wi-Fi 管理。主控不更换为 ESP32-P4。
 
-**C3 [v0.4.2](VERSION) 在有设备直连时暂停自动重试外部 Wi-Fi。** 本次只需更新 C3，RP2350 可保留 v0.4.1。更新方式见[更新说明](docs/OTA.md)，双板监测见[服务恢复与断线排查](docs/REVIEW_20261214_BOARD_HEALTH.md)。本次只完成离线验证。v0.3.8 已在停车时验证导航摘要与休眠后重连。已有台架和连接记录见 [docs/BRINGUP.md](docs/BRINGUP.md)，验证范围见 [docs/PORTING.md](docs/PORTING.md)。
+**双板 [v0.4.3](VERSION) 增加可选的服务恢复 100 毫秒补发与四种字段模式。** 补发默认关闭，原有开关与参数继续保留。此次须配套更新 C3 和 RP2350，先 C3 后 RP2350。设置入口为「设置 → 服务设置」，原始服务报文仅在手动开始记录时采集。实现、资源开销及验证边界见 [PR #27 移植说明](docs/REVIEW_20261216_SERVICE_RESTORE.md)。本次完成离线验证，尚未刷写硬件。更新步骤见 [OTA 说明](docs/OTA.md)。
 
 ## 中文手册
 

@@ -32,3 +32,7 @@ Pico SDK、TinyUSB、Arduino-ESP32、ESP-IDF、PlatformIO 和 ARM/Espressif 工�
 
 Mac 验证工具使用 [Tesla 官方 Go SDK](https://github.com/teslamotors/vehicle-command/tree/v0.4.1)（Apache-2.0）。模块版本和校验值见 `tools/tesla_nav/go.mod` 和 `go.sum`。SDK 源码通过 Go 模块管理，不随 C3 固件分发。C3 的独立适配代码使用 Arduino-ESP32 自带的 mbedTLS。
 - 本项目的适配代码单独放在 `firmware/esp32-c3/src/s3xy_ble.cpp`，采用 GPL-3.0-or-later。真实按钮兼容性和 Wi-Fi/BLE 共存仍待硬件验证。
+
+## P4-CAN PR #27 的服务恢复适配
+
+上游 [PR #27](https://github.com/06066060606060/P4can-universal-unlock/pull/27)，提交 73edca193fd98e42201863d666bd5482dd33e42e，贡献者 yaj806。参考其中 service_settings.h 的四种字段变换、100 毫秒补发、2.5 秒原始报文有效期和 64 条原值记录。适配代码置于 common/include/tesla_port/service_restore.hpp、settings_policy.hpp 及本项目通信和网页层，采用 GPL-3.0-or-later。原 third_party 基线和哈希均未改变。

@@ -427,7 +427,7 @@ def create_server(backend, port=8080, navigation=None):
                                        c3_build_epoch=stamp, rp_build_epoch=stamp))
             elif path == '/api/frames': self.respond(200, backend.samples())
             elif path == '/api/features': self.respond(200, backend.features())
-            elif path in ('/api/system/rp','/api/system/journal','/api/system/boot'):
+            elif path in ('/api/system/rp','/api/system/journal','/api/system/boot','/api/system/service'):
                 try:
                     query=parse_qs(urlsplit(self.path).query,strict_parsing=True)
                     if path=='/api/system/rp':
@@ -435,7 +435,7 @@ def create_server(backend, port=8080, navigation=None):
                         code,result=backend.system()
                     else:
                         if set(query)!={'index'} or len(query['index'])!=1 or not query['index'][0].isdigit():raise ValueError()
-                        code,result=backend.system(op=13 if path.endswith('/boot') else 10,argument=int(query['index'][0]))
+                        code,result=backend.system(op=16 if path.endswith('/service') else 13 if path.endswith('/boot') else 10,argument=int(query['index'][0]))
                     self.respond(code,result)
                 except ValueError:self.respond(400,dict(error='invalid_system_query'))
             elif path in ('/api/research','/api/research/page','/api/research/segments'):
@@ -481,8 +481,8 @@ def create_server(backend, port=8080, navigation=None):
                         if set(values)!={'action'} or not 1<=values['action']<=22:raise ValueError()
                         return self.respond(*backend.action(values['action']))
                     if self.path=='/api/system/rp':
-                        if not {'op'}<=set(values)<= {'op','argument'} or values['op'] not in (1,2,3,5,6,7,8,9,11,12,14):raise ValueError()
-                        if values['op']==14 and values.get('argument') not in (0,1):raise ValueError()
+                        if not {'op'}<=set(values)<= {'op','argument'} or values['op'] not in (1,2,3,5,6,7,8,9,11,12,14,15):raise ValueError()
+                        if values['op'] in (14,15) and values.get('argument') not in ((0,1) if values['op']==14 else (0,1,2)):raise ValueError()
                         values['boot']=backend.status()['boot_id'];return self.respond(*backend.system(**values))
                     if not {'op'}<=set(values)<= {'op','mode','bus','pre','post','session','index','label'} or not 0<=values['op']<=4:raise ValueError()
                     return self.respond(*backend.research(**values))

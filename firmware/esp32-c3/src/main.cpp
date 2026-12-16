@@ -368,10 +368,17 @@ static void researchHttp(uint8_t operation){
 }
 static bool transactSystem(const SystemCommand& command,uint32_t timeout=kSettingsAckMs){
   if(!exchangePacket(systemCommandPacket(command,uint16_t(++sequence)),PacketType::SystemState,timeout))return false;
-  const uint8_t kind=command.op==10?2:command.op==13?3:1;
+  const uint8_t kind=command.op==10?2:command.op==13?3:command.op>=15?4:1;
   return bridgeReply.code!=ResultCode::Ok || bridgeReply.data.payload[1]==kind;
 }
 static String systemJson(){const auto* d=bridgeReply.data.payload;String j="{\"supported\":true,\"boot_id\":"+String(get32(d+4));
+  if(d[1]==4){
+    j+=",\"kind\":\"service\",\"index\":"+String(get32(d+8))+",\"total\":"+String(get32(d+12))+",\"recording\":"+String(d[16]&1)+",\"allocated\":"+String(bool(d[16]&2))+",\"rows\":[";
+    for(unsigned n=0;n<d[2];++n){if(n)j+=',';const auto* r=d+20+16*n;
+      j+="{\"at_ms\":"+String(get32(r))+",\"epoch\":"+String(get32(r+4))+",\"bus\":"+String(r[14])+",\"data\":\"";
+      for(unsigned b=8;b<14;++b){char hex[3];snprintf(hex,sizeof hex,"%02X",r[b]);j+=hex;}j+="\"}";
+    }return j+"]}";
+  }
   if(d[1]>=2){j+=String(",\"kind\":\"")+(d[1]==3?"boot":"journal")+"\",\"index\":"+String(get32(d+8))+",\"total\":"+String(get32(d+12))+",\"rows\":[";for(unsigned n=0;n<d[2];++n){if(n)j+=',';const auto* r=d+20+24*n;j+="{\"at_ms\":"+String(get32(r))+",\"first\":"+String(get32(r+4))+",\"second\":"+String(get32(r+8))+",\"epoch\":"+String(get32(r+12))+",\"bus\":"+String(r[16])+",\"kind\":"+String(r[17])+'}';}return j+"]}";}
   const char* names[]={"uptime_ms","logger_session","logger_seen","logger_queued","logger_dropped","journal_total","journal_count","free_heap"};for(unsigned n=0;n<8;++n)j+=String(",\"")+names[n]+"\":"+String(get32(d+8+4*n));
   j+=",\"logger\":";j+=(d[2]&2)?"true":"false";j+=",\"logger_mask\":";j+=d[3];
@@ -380,14 +387,14 @@ static String systemJson(){const auto* d=bridgeReply.data.payload;String j="{\"s
   j+=",\"vehicle_test_supported\":";j+=(d[2]&128)?"true":"false";
   j+=",\"can_tx\":[";for(unsigned n=40;n<43;++n){if(n>40)j+=',';j+=String(d[n]);}j+="],\"can_rx\":[";for(unsigned n=43;n<46;++n){if(n>43)j+=',';j+=String(d[n]);}return j+"],\"uart_tx\":"+String(d[46])+",\"uart_rx\":"+String(d[47])+",\"bench_pin\":"+String(d[48])+'}';
 }
-static void systemHttp(bool mutation,bool journal=false,bool bootCapture=false){if(mutation&&!localOrigin()){server.send(403,"application/json","{\"error\":\"origin\"}");return;}
+static void systemHttp(bool mutation,bool journal=false,bool bootCapture=false,bool serviceLog=false){if(mutation&&!localOrigin()){server.send(403,"application/json","{\"error\":\"origin\"}");return;}
   SystemCommand c;bool ok=true;uint32_t op=0,arg=0;
-  if(mutation){ok=(server.args()==1||server.args()==2)&&parseNumber(server.arg("op"),op)&&op<=14&&op!=0&&op!=4&&op!=10&&op!=13;
-    if(op==14)ok=ok&&server.args()==2&&server.hasArg("argument");
+  if(mutation){ok=(server.args()==1||server.args()==2)&&parseNumber(server.arg("op"),op)&&op<=15&&op!=0&&op!=4&&op!=10&&op!=13;
+    if(op==14||op==15)ok=ok&&server.args()==2&&server.hasArg("argument");
     if(server.args()==2)ok=ok&&parseNumber(server.arg("argument"),arg);
     c={uint8_t(op),arg,latest.bootId};
   }
-  else if(journal){ok=server.args()==1&&parseNumber(server.arg("index"),arg);c={uint8_t(bootCapture?13:10),arg,latest.bootId};}else ok=server.args()==0;
+  else if(journal){ok=server.args()==1&&parseNumber(server.arg("index"),arg);c={uint8_t(serviceLog?16:bootCapture?13:10),arg,latest.bootId};}else ok=server.args()==0;
   if(mutation)for(int n=0;n<server.args();++n)ok=ok&&(server.argName(n)=="op"||server.argName(n)=="argument");
   SystemCommand checked;ok=ok&&readSystemCommand(systemCommandPacket(c,0),checked);for(int n=0;n<server.args();++n)for(int k=0;k<n;++k)if(server.argName(n)==server.argName(k))ok=false;
   if(!ok){server.send(400,"application/json","{\"error\":\"invalid_system_command\"}");return;}if(!linked()){server.send(503,"application/json","{\"error\":\"rp2350_offline\"}");return;}
@@ -474,6 +481,7 @@ static void telemetryHttp(){uint32_t page=0;if(server.args()!=1||!parseNumber(se
 }
 static void managementRoutes(){
   server.on("/api/system/boot",HTTP_GET,[]{systemHttp(false,true,true);});
+  server.on("/api/system/service",HTTP_GET,[]{systemHttp(false,true,false,true);});
   server.on("/api/telemetry",HTTP_GET,telemetryHttp);
   server.on("/api/system/rp",HTTP_GET,[]{systemHttp(false);});server.on("/api/system/rp",HTTP_POST,[]{systemHttp(true);});server.on("/api/system/journal",HTTP_GET,[]{systemHttp(false,true);});
   server.on("/api/wifi",HTTP_GET,[]{server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",wifiJson());});
