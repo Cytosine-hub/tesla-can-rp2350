@@ -1,0 +1,92 @@
+{
+  "project": "tesla-can-rp2350",
+  "dependencies": [
+    {
+      "name": "p4can",
+      "url": "https://github.com/06066060606060/P4can-universal-unlock",
+      "commit": "81a42103e8dd2ee600f27ff3ecd1ac542802a029",
+      "files": {
+        "README.md": "9ebe08cc90cc2895be240dc142244500e660a4e8debff1f99ff9b8db545c44a6",
+        "ap_display_hold_pure.h": "b23ecf74de108707453621be89cb3ba35e876e6619bb7720ecd005c1f40b2720",
+        "auto_blinker_pure.h": "3ab9e31d08d10774ba297b6ca375b574732f2a5b84ad1a1368e930067c04a611",
+        "auto_lane_change_enable_pure.h": "f854dbe8a83097c20f53f50438352e6f3d2ef3774a602aa7e4b3ea22491e52c9",
+        "automatic_shift/gear_hint_display_pure.h": "7825745ab89f2195ef01e900b56693530c5ab9cfd254156df298437fa5e9f4ec",
+        "automatic_shift/gear_hint_v12_live_pure.h": "f1d27031a86f574d439b23cf23d1c7ee4cf991c78f6a3030a9ef93e1c66da9fc",
+        "automatic_shift/gear_hint_v12_raw_pure.h": "51f22c5e91b6a50ca0e5f95d12f8ba4567dbdc8b1dfcd61c8a4cc7a0fc3a4496",
+        "automatic_shift/gear_shift_pure.h": "4b5e167d58055465fb985e315ebde4e0a74bc6f04f3b15d68b11aec374c4b3e7",
+        "can_busoff_persistence_pure.h": "37b7bffd78fc60b36e26274a0000140e1385ac3b2912f696036d7831e1282a28",
+        "can_error_journal_pure.h": "7264ccbe3e9e0cacac4d765df9b10d41cbbeabec8ca95ad2d4b08a0c7b38f0fc",
+        "can_research_capture_pure.h": "973355bdc5382d763a29580f08900c77e86956d93e7707b1c19338553d436c24",
+        "can_task_diagnostics_pure.h": "7de2bba8d00f0760e8cf1fca9bec21b7a2250717b15fe6719fbe0ea3d1f43a52",
+        "can_usb_logger_pure.h": "d86b9448b266d6de74a34b0afc55bdbfc8e405483531c5546d8e6b60c043c0c8",
+        "continuous_ap_fsm_pure.h": "f72d144a2cb5ffdfc2ac3be487db3835f5c61e541b870aec10d98b35dd190fd8",
+        "country_override_pure.h": "807593c1d583f843bb97e7509cbe89c30a16024ed6aa325316688902d79a1fe9",
+        "das_status_pure.h": "45a8a7fcf62ca3a3a6a6df400f95c804de58f86a5293786a456aeb24654233b9",
+        "driver_monitor_capture_pure.h": "38b65db5e2e9c087366dffe2bc05c6072beaca0d73e73f09ac75b37cf9a1f926",
+        "driver_window_lab_pure.h": "155170b0f708c605ae32ffe23c44438bfba9a3954f7ec08bfe99dfdd617b743a",
+        "feature_config_migration_pure.h": "a817f52ea25e5eb365a12303ac486ff4ad5ef21768ca4cb1f6621a5c5483611a",
+        "fixed_point_pure.h": "62290c3d15f85b959bbae1e4d3b49e0169db8771b5a8ed216b5c8667e4f4a4a5",
+        "isa_suppression_pure.h": "29fd0eeea55683da600a3fb7565215a88f9c23d3ee0964493a02546e4ca96609",
+        "lighting/lighting_reference_pure.h": "1eeb81402133af6fc8a5a6250287c72bb9133f0e9f14d50be6caba4cf07d8898",
+        "mode_h_pure.h": "e3443abd3cd74551ee46a19c82f93856c9a0c854ae0952a64f8b4116780827a3",
+        "nvs_keep_ble_reset_pure.h": "61d5ee521b6f1cee1660a4c0d87a9e32b2c05128379c23e0245723c165f32cf5",
+        "p4_can_mode_pure.h": "951bdc8af1eafef9024c76cd5b89bb2198e3f913e6a90918438afa5b62f9e166",
+        "p4_twai_error_decode_pure.h": "18bd70e6c8461cf7d7ba20bf1fa39bc7fb51eeedb60df803dc30c1fb9478459d",
+        "pedal_map_session_pure.h": "ef7612d533de0b957947c99737aef32cddcc543561d702d7237a563c9a0c5af4",
+        "preheat_pure.h": "a566fa91cdb0021a931066c8cc0f414d2b49efb9e92964220355c8df5852a8eb",
+        "r79_dms_composition_pure.h": "41d98279cd709d45821d04402e34aa66ce54b617e4897c212e8d4026e73aef63",
+        "r79_fixed_policy_pure.h": "aebbeed5a87b4100e74b4c8a5ef9183c463bc74a07153a8f322880e874320424",
+        "r79_timing_capture_pure.h": "acf4cb7b08ffbed85c36de7e1e6e5d555dc0802b7a123448b76abea3a19e6449",
+        "runtime_gate_pure.h": "3a6b4fe41e8316d16d7d4ec0b479c4aaefa48a57f0577d69bd0b384207ab362a",
+        "s3xy_notify_pure.h": "c72d22e3e75e9f83183aadc048449419d3d5a9adc679ab386fb3a3e8c56fdcfb",
+        "summon_state_pure.h": "40b57c3eec4b6c2ff9f46724ad9a106a3f87cb1796a2cf3fbc592ee1ed319f12",
+        "tesla_can_fields_pure.h": "aac28abf66d269b3235f2b247c60439be16af0f90af95eb7adfe1cbac67255ef",
+        "text_format_pure.h": "f00e56752a4b290e400b52e59210a8296409d959307ec666f57bb501756584a0",
+        "tsl9_hands_on_0x399_pure.h": "53e48237d4eea6c51caca94a4819f1c7c2905c6243ca78a67f2df797d26d96a4",
+        "tsl9_input_scheduler_pure.h": "0e81c0755b3a574fb3bf06ca4e60301399c8a84338619cc87728bd7ee36243c2",
+        "ulc_compositor_pure.h": "84830f83603eb249d991c7001866e4af011f609e2dfaed9e83a67ad50fe87670",
+        "vehicle_profile.h": "a837b01d461f9686e04b006339faabd925db7a3a4f16bba5730ceba85f74d861",
+        "vision_speed_control_pure.h": "10d9b761ee2e4650871a80c88c8821dd625c8a5044582da4a4fc0f40ccabcf5f"
+      }
+    },
+    {
+      "name": "can2040",
+      "url": "https://github.com/KevinOConnor/can2040",
+      "commit": "2988d4f11d8bff93f5a3d317fcd5e384a6aa3481",
+      "files": {
+        "src/can2040.c": "c5e186affea4ac0595d9c31d0ab18ef474d0c30be39d31b5583879443e46a106",
+        "src/can2040.h": "1a6dadce0b7b2715e17ef699ce1aaafdf9bef7b1692065b6b08b819da01bac0f",
+        "COPYING": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+      }
+    },
+    {
+      "name": "nimble-arduino",
+      "url": "https://github.com/h2zero/NimBLE-Arduino",
+      "commit": "dfb4ac561a06797081be9e752902a6582e7f029e",
+      "tag": "2.3.6",
+      "files": {
+        "LICENSE": "1352de53fbef2f779adefaafb5568854c9532d1475955d1331f9f5427f9db713",
+        "NOTICE": "3f5b3600d59a04cc1d5bf6712438c02a4e8be44dea6a1d87701557f899be0418",
+        "src/nimble/LICENSE": "0deb15bc7df50b1d009c644b008f92e1062909e9521328d337c5fad3a5d4921c",
+        "src/nimble/NOTICE": "b838c4733a5020cd8e2bafbe70842acd8c8dc7816012965b77d10c1f4c0727f6",
+        "src/nimble/ext/tinycrypt/LICENSE": "b2d451fcba3577b118741d733d37ebd15bdd0b6b381e554a7345bdbfa3743108"
+      }
+    },
+    {
+      "name": "pico-sdk",
+      "url": "https://github.com/raspberrypi/pico-sdk",
+      "commit": "98a542c1a62fb549ffb5d66a3e5892b06276b670",
+      "files": {
+        "LICENSE.TXT": "483f865953435b66c443dee7558debe3cc3cf8fcbb6a112fd9fc6a795d53f1f6"
+      }
+    },
+    {
+      "name": "tinyusb",
+      "url": "https://github.com/hathach/tinyusb",
+      "commit": "86ad6e56c1700e85f1c5678607a762cfe3aa2f47",
+      "files": {
+        "LICENSE": "b171720e8a442e7a3957d83c62cd3299dbb29da3db534cc626f9dded0de2ca44"
+      }
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+// Keep field names, widths and offsets aligned with web/advanced_schema.json.
+#pragma once
+#include <cstdint>
+#include <cstddef>
+namespace tesla_port {
+enum class AdvancedField:uint8_t { ManualBlinker, BlinkerTxMode, CancelSeconds, DoorCancel, Window, SummonHeartbeat, HeartbeatValue, InputEnabled, InputMode, TorqueRightScroll, RightPeriodic, TorqueInterval, Tsl9Interval, ScrollPattern, HWaitMin, HWaitMax, HRampInMin, HRampInMax, HInteractMin, HInteractMax, HRampOutMin, HRampOutMax, HRefractoryMin, HRefractoryMax, HPeakMin, HPeakMax, HCorrectionMin, HCorrectionMax, HCarrierMin, HCarrierMax, HHo1, HHo2, HStopSpeed, HMoveSpeed, HMoveConfirm, HRescueDelay, HHoPolicy, HRescue, HDirection, HCorrectionProbability, HOverride, TorqueA, TorqueB0, TorqueB1, TorqueB2, TorqueB3, TorqueStepMs, TorqueCMin, TorqueCMax, TorqueCStep, Count };
+struct AdvancedFieldDescriptor {const char* key;const char* label;uint32_t initial,minimum,maximum;uint8_t offset,width;};
+constexpr size_t kAdvancedSettingsSize=128,kAdvancedUsedBytes=84;
+constexpr AdvancedFieldDescriptor kAdvancedFields[]={
+ {"manual_blinker", "手动打灯预览", 0u, 0u, 1u, 1, 1},
+ {"blinker_tx_mode", "打灯方式 0单次/1脉冲/255车型默认", 255u, 0u, 255u, 2, 1},
+ {"cancel_seconds", "取消暂停秒", 20u, 10u, 100u, 3, 1},
+ {"door_cancel", "门把手取消预览", 0u, 0u, 1u, 4, 1},
+ {"window", "窗口实验预览（仅YL）", 0u, 0u, 1u, 5, 1},
+ {"summon_heartbeat", "Summon heartbeat预览", 0u, 0u, 1u, 6, 1},
+ {"heartbeat_value", "heartbeat值", 0u, 0u, 3u, 7, 1},
+ {"input_enabled", "TSL9滚轮输入预览", 0u, 0u, 1u, 8, 1},
+ {"input_mode", "滚轮 0音量/1速度", 0u, 0u, 1u, 9, 1},
+ {"torque_right_scroll", "Torque右滚轮预览", 0u, 0u, 1u, 10, 1},
+ {"right_periodic", "TSL9右滚轮周期", 0u, 0u, 1u, 11, 1},
+ {"torque_interval", "Torque滚轮间隔秒", 30u, 1u, 600u, 12, 2},
+ {"tsl9_interval", "TSL9滚轮间隔秒", 30u, 1u, 600u, 14, 2},
+ {"scroll_pattern", "滚轮 0四步/1双步", 0u, 0u, 1u, 16, 1},
+ {"h_wait_min", "H 等待下限", 900u, 300u, 5000u, 17, 2},
+ {"h_wait_max", "H 等待上限", 3000u, 300u, 5000u, 19, 2},
+ {"h_ramp_in_min", "H 上升下限", 260u, 1u, 5000u, 21, 2},
+ {"h_ramp_in_max", "H 上升上限", 520u, 1u, 5000u, 23, 2},
+ {"h_interact_min", "H 交互下限", 700u, 1u, 10000u, 25, 2},
+ {"h_interact_max", "H 交互上限", 1300u, 1u, 10000u, 27, 2},
+ {"h_ramp_out_min", "H 回落下限", 320u, 1u, 5000u, 29, 2},
+ {"h_ramp_out_max", "H 回落上限", 680u, 1u, 5000u, 31, 2},
+ {"h_refractory_min", "H 不应期下限", 500u, 300u, 2500u, 33, 2},
+ {"h_refractory_max", "H 不应期上限", 1500u, 300u, 2500u, 35, 2},
+ {"h_peak_min", "H 峰值下限 x0.01Nm", 180u, 100u, 300u, 37, 2},
+ {"h_peak_max", "H 峰值上限 x0.01Nm", 260u, 100u, 300u, 39, 2},
+ {"h_correction_min", "H 修正下限 x0.01Nm", 55u, 0u, 95u, 41, 2},
+ {"h_correction_max", "H 修正上限 x0.01Nm", 95u, 0u, 95u, 43, 2},
+ {"h_carrier_min", "H 载波下限 x0.01Nm", 10u, 10u, 80u, 45, 2},
+ {"h_carrier_max", "H 载波上限 x0.01Nm", 60u, 10u, 80u, 47, 2},
+ {"h_ho1", "H HO1阈值 x0.01Nm", 40u, 10u, 300u, 49, 2},
+ {"h_ho2", "H HO2阈值 x0.01Nm", 200u, 10u, 300u, 51, 2},
+ {"h_stop_speed", "H 停止速度 x0.01km/h", 16u, 0u, 500u, 53, 2},
+ {"h_move_speed", "H 运动速度 x0.01km/h", 64u, 1u, 1000u, 55, 2},
+ {"h_move_confirm", "H 运动确认 ms", 300u, 1u, 5000u, 57, 2},
+ {"h_rescue_delay", "H 视觉警告救援延时 ms", 500u, 0u, 2000u, 59, 2},
+ {"h_ho_policy", "H HO策略", 2u, 0u, 2u, 61, 1},
+ {"h_rescue", "H 视觉警告救援", 1u, 0u, 1u, 62, 1},
+ {"h_direction", "H 方向持续百分比", 0u, 0u, 100u, 63, 1},
+ {"h_correction_probability", "H 修正概率", 30u, 0u, 100u, 64, 1},
+ {"h_override", "H HO覆盖百分比", 0u, 0u, 100u, 65, 1},
+ {"torque_a", "Torque A固定raw", 2230u, 0u, 4093u, 66, 2},
+ {"torque_b0", "Torque B raw 1", 2230u, 0u, 4093u, 68, 2},
+ {"torque_b1", "Torque B raw 2", 2200u, 0u, 4093u, 70, 2},
+ {"torque_b2", "Torque B raw 3", 1900u, 0u, 4093u, 72, 2},
+ {"torque_b3", "Torque B raw 4", 1870u, 0u, 4093u, 74, 2},
+ {"torque_step_ms", "Torque B/C切换 ms", 200u, 1u, 10000u, 76, 2},
+ {"torque_c_min", "Torque C下限raw", 2200u, 0u, 4093u, 78, 2},
+ {"torque_c_max", "Torque C上限raw", 2230u, 0u, 4093u, 80, 2},
+ {"torque_c_step", "Torque C最大步长", 15u, 1u, 4093u, 82, 2},
+};
+}

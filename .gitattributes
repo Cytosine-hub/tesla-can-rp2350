@@ -1,0 +1,3 @@
+* text=auto eol=lf
+# Preserve vendored CRLF, Markdown breaks, and exact source hashes.
+third_party/** -text -whitespace
