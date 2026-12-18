@@ -88,8 +88,10 @@ class SettingsPolicyComposer {
       if(matched)++serviceMatched_;
       bool due=!matched;
       if(options_.serviceBurst){
-        due=!serviceSeen_||uint32_t(context.now-serviceTxAt_)>=100;
-        serviceRaw_=source;serviceSeen_=true;if(due)serviceTxAt_=context.now;
+        // The optional timer adds echoes. It must never throttle the normal
+        // response to each stock frame, or delay it behind a timer tick.
+        if(!serviceSeen_)serviceTxAt_=context.now;
+        serviceRaw_=source;serviceSeen_=true;
       }
       if(due){
         ++serviceProposed_;

@@ -85,14 +85,16 @@ let activeScreen='home', wantedClass=false, outputInHeader=false, plays=0, block
 const document = Object.assign(new EventTarget(),{hidden:false,documentElement:{classList:{
  contains:()=>wantedClass,toggle:(key,value)=>{assert.equal(key,'instrument');wantedClass=value;}
 }}});
-const window = Object.assign(new EventTarget(), {matchMedia:()=>mode});
+const window = Object.assign(new EventTarget(), {matchMedia:q=>q.includes('orientation')?mode:{matches:false}});
 mode.matches=false;
 const elements={'brand':{after:()=>outputInHeader=true},'home-screen':{before:()=>outputInHeader=false},
- 'wake-retry':{hidden:true,setAttribute(k,v){this[k]=v;}}, 'dash-media':Object.assign(media,{
+ 'wake-retry':{hidden:true,setAttribute(k,v){this[k]=v;}},
+ 'fullscreen-toggle':{hidden:true,setAttribute(k,v){this[k]=v;}}, 'dash-media':Object.assign(media,{
   paused:true,muted:false,currentTime:0,duration:24,dataset:{src:'video'},hasAttribute:k=>k in media,removeAttribute:k=>delete media[k],
   async play(){plays++;if(blocked)throw Error('gesture required');media.paused=false;},
   pause(){media.paused=true;media.dispatchEvent(new Event('pause'));},load(){}
  })};
+elements['fullscreen-guide']={open:false};elements['fullscreen-guide-close']={};
 const $=id=>elements[id], flush=()=>new Promise(resolve=>setImmediate(resolve));
 const lock=()=>Object.assign(new EventTarget(),{releases:0,async release(){this.releases++;this.dispatchEvent(new Event('release'));}});
 function rotate(matches){mode.matches=matches;mode.dispatchEvent(new Event('change'));}

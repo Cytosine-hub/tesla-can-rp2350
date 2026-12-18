@@ -5,6 +5,9 @@
 <!-- Visual reference: P4-CAN Universal dashboard, pinned in third_party/manifest.json. -->
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#e8e7e2">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tesla CAN">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="icon" href="data:,">
 <title>Tesla CAN · RP2350</title>
 <style>
@@ -297,12 +300,23 @@ html.instrument {
 .instrument .brand { margin-right: auto; }
 .instrument #output-state { margin: 0 auto 0 0; padding: 0; font-size: .74rem; background: none; }
 .instrument .dash-links { display: flex; align-items: center; }
-.dash-links a, #wake-retry {
+.dash-links a, #wake-retry, #fullscreen-toggle {
   display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0 6px;
   font-size: .81rem; font-weight: 600; color: var(--ink); text-decoration: none;
 }
-#wake-retry { color: var(--accent); background: none; border: 0; }
+#wake-retry, #fullscreen-toggle { color: var(--accent); background: none; border: 0; }
 #wake-retry[aria-pressed="true"] { color: var(--good); }
+#fullscreen-guide {
+ position: fixed; inset: 0; margin: auto; width: min(460px,calc(100% - 32px));
+ max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+ overflow: auto; padding: 20px; border: 1px solid var(--line); border-radius: 20px;
+ background: var(--bg); color: var(--ink);
+}
+#fullscreen-guide::backdrop { background: #0008; }
+#fullscreen-guide h2 { margin: 0 0 8px; font-size: 1.15rem; }
+#fullscreen-guide p, #fullscreen-guide ol { margin: 8px 0; font-size: .9rem; }
+#fullscreen-guide ol { padding-left: 1.4em; }
+#fullscreen-guide button { min-height: 44px; padding: 8px 18px; }
 .instrument main { flex: 1; display: flex; flex-direction: column; min-height: 0; padding-block: 0 max(var(--gap), env(safe-area-inset-bottom)); }
 .instrument #message {
   position: static; width: auto; max-width: none; margin: 0; padding: 0; border: 0;
@@ -372,10 +386,22 @@ html.instrument {
   <a href="#home" class="brand" id="brand">Tesla CAN</a>
   <div class="dash-links">
     <button type="button" id="wake-retry" hidden>点按常亮</button>
+    <button type="button" id="fullscreen-toggle" hidden>全屏</button>
     <a href="#devices">设备</a><a href="#settings">设置</a>
   </div>
   <span id="connection" class="badge" role="status">等待主控</span>
 </div></header>
+<dialog id="fullscreen-guide" aria-labelledby="fullscreen-guide-title">
+ <h2 id="fullscreen-guide-title">iPhone 全屏仪表盘</h2>
+ <p>从主屏幕图标打开，可隐藏 Safari 地址栏和工具栏。</p>
+ <ol>
+  <li>在 Safari 中打开当前管理页面，点菜单中的「共享」。</li>
+  <li>选择「添加到主屏幕」。如有「作为网页 App 打开」，请保持开启。</li>
+  <li>从主屏幕的 Tesla CAN 图标重新打开，再将手机横放。</li>
+ </ol>
+ <p>若已有图标仍显示地址栏，可移除该图标后重新添加。手机需保持与设备联网，系统状态栏和底部手势条由 iOS 控制。</p>
+ <button type="button" id="fullscreen-guide-close">知道了</button>
+</dialog>
 <main>
 <section id="network-guide" hidden aria-label="联网设置引导">
   <h2 id="network-guide-title"></h2>
@@ -550,11 +576,11 @@ html.instrument {
     <div class="row mt"><button type="button" id="update-refresh">读取更新能力</button></div>
   </section>
   <section class="detail-card">
-    <label class="detail-row"><span class="detail-copy"><strong>目标板型</strong><small>选择与固件包一致的板型</small></span><select id="update-target"><option value="1">RP2350 A/B</option><option value="2">ESP32-C3 应用</option></select></label>
+    <label class="detail-row"><span class="detail-copy"><strong>目标板型</strong><small>选择与固件包一致的板型</small></span><select id="update-target"><option value="0">双板统一升级（推荐）</option><option value="1">RP2350 A/B</option><option value="2">ESP32-C3 应用</option></select></label>
     <div class="detail-form">
-      <label for="update-file">选择 .tpfw 固件包</label>
-      <input id="update-file" type="file" accept=".tpfw">
-      <button class="primary" id="update-upload" disabled>授权并上传选定固件</button>
+      <label for="update-file">选择双板 .tpbundle 或单板 .tpfw 固件包</label>
+      <input id="update-file" type="file" accept=".tpbundle,.tpfw">
+      <button class="primary" id="update-upload" disabled>开始更新</button>
       <p id="update-state" class="feedback" role="status"></p>
     </div>
   </section>
@@ -1721,6 +1747,9 @@ const updateErrors = {
  rollback_unavailable_or_hold_required:'当前没有可用回滚槽，或主控尚未停机。',
 };
 let otaState, otaCheckedBoot = null, otaReading = false, firmwareTransfer = false;
+window.addEventListener('beforeunload',event=>{
+ if(firmwareTransfer){event.preventDefault();event.returnValue='';}
+});
 function updateControls() {
  wifiControls();
  updateHotspotControls();
@@ -1735,8 +1764,8 @@ function updateControls() {
  $('update-hold').disabled = busyNow || !standby || held;
  $('update-target').disabled = firmwareTransfer;
  $('update-file').disabled = firmwareTransfer;
- $('update-upload').disabled = busyNow || !held || !targetReady || !c3Ready || !$('update-file').files.length;
- $('update-rollback').disabled = busyNow || !held || !targetReady || !c3Ready || (target === 2 && !otaState.c3_rollback_available);
+ $('update-upload').disabled = busyNow || !standby || !targetReady || !c3Ready || !$('update-file').files.length;
+ $('update-rollback').disabled = target === 0 || busyNow || !held || !targetReady || !c3Ready || (target === 2 && !otaState.c3_rollback_available);
  let info = '正在读取更新能力…', tone = '';
  if (otaState === null) {
   info = '请通过 C3 管理页面进行固件升级。';
@@ -1751,9 +1780,9 @@ function updateControls() {
  } else if (supported && !c3Ready) {
   info = 'C3 正在试运行，请稍后重新读取更新能力。'; tone = 'warn';
  } else if (supported && held) {
-  info = 'CAN 已停机。选择此板型对应的 .tpfw，即可上传。'; tone = 'good';
+  info = 'CAN 已停机。选择固件包后点「开始更新」。'; tone = 'good';
  } else if (supported) {
-  info = '更新前先在上方设备维护中点「停机并暂停功能」。'; tone = 'warn';
+  info = '点「开始更新」并确认后，将自动停止服务并重启目标设备。'; tone = 'warn';
  }
  const line = $('update-info');
  if (line.textContent !== info) line.textContent = info;
@@ -1854,26 +1883,52 @@ $('update-hold').onclick = () => systemCommand(1);
 $('update-target').onchange = () => { $('update-state').textContent = ''; updateControls(); };
 $('update-file').onchange = () => { $('update-state').textContent = ''; updateControls(); };
 $('update-rollback').onclick = () => c3Action('/api/update/rollback', {target:$('update-target').value}, 'update-state');
-$('update-upload').onclick = async () => {
- const button = $('update-upload');
- if (button.disabled) return;
- const file = $('update-file').files[0], target = Number($('update-target').value);
- const output = $('update-state');
- firmwareTransfer = true;
- controls();
- try {
-  const header = new Uint8Array(await file.slice(0,64).arrayBuffer());
-  if (header.length !== 64 || String.fromCharCode(...header.slice(0,4)) !== 'TPFW' || header[20] !== target) {
-   throw Error('请选择板型匹配的 .tpfw 固件包。');
-  }
-  output.textContent = '正在等待主控授权…';
-  await readJson('/api/update/arm', {target,epoch:Math.floor(Date.now()/1000)});
-  const body = new FormData();
-  body.append('firmware',file);
-  output.textContent = '上传并校验中，请保持供电和网络连接。';
-  const response = await fetch('/api/update', {method:'POST',body,signal:AbortSignal.timeout(180000)});
-  const result = await response.json();
-  if (!response.ok || !result.ok) {
+function firmwareCrc(bytes) {
+ let crc=0xffffffff;
+ for(const b of bytes){crc^=b;for(let n=0;n<8;n++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}
+ return (crc^0xffffffff)>>>0;
+}
+function firmwareHeader(bytes,target,total) {
+ const u32=at=>new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint32(at,true);
+ if(bytes.length!==64 || String.fromCharCode(...bytes.slice(0,4))!=='TPFW' ||
+    String.fromCharCode(...bytes.slice(4,20))!=='TeslaPortRP2350\x01' || bytes[20]!==target ||
+    bytes[21]!== (target===2?2:1) || bytes[22]!==1 || bytes[23] ||
+    u32(60)!==firmwareCrc(bytes.slice(0,60)) || total!==64+u32(24) ||
+    (target===2 ? u32(24)<1024||u32(24)>1966080 : !u32(24)||u32(24)>2097152||u32(24)%512)) {
+  throw Error('固件包头、板型、长度或校验不符，请重新下载。');
+ }
+}
+async function readUpdatePlan(file,target) {
+ const header=new Uint8Array(await file.slice(0,64).arrayBuffer());
+ if(header.length!==64)throw Error('固件包不完整。');
+ if(String.fromCharCode(...header.slice(0,4))!=='TPFB'){
+  if(target===0)throw Error('请选择双板 .tpbundle，或切换为对应的单板升级。');
+  firmwareHeader(header,target,file.size);
+  return {parts:[{file,target}],bundle:false};
+ }
+ const n=at=>new DataView(header.buffer).getUint32(at,true);
+ const c3Size=n(24),rpSize=n(28);
+ if(header[20]!==1 || String.fromCharCode(...header.slice(4,20))!=='TeslaPortRP2350\x01' ||
+    header.slice(48,60).some(Boolean) || n(60)!==firmwareCrc(header.slice(0,60)) ||
+    c3Size<1088||c3Size>1966144||rpSize<576||rpSize>2097216||file.size!==64+c3Size+rpSize||!n(32)||!n(36)) {
+  throw Error('双板包头、长度或校验不符，请重新下载。');
+ }
+ const version=Array.from(header.slice(21,24)).join('.');
+ const parts=[{target:2,file:file.slice(64,64+c3Size),build:n(32)},
+              {target:1,file:file.slice(64+c3Size),build:n(36)}];
+ for(let i=0;i<2;i++){
+  const data=new Uint8Array(await parts[i].file.arrayBuffer());
+  firmwareHeader(data.slice(0,64),parts[i].target,data.length);
+  if(firmwareCrc(data)!==n(40+i*4))throw Error('双板包内容校验失败，请重新下载。');
+ }
+ return {parts,version,bundle:true};
+}
+async function uploadFirmwarePart(part) {
+ await readJson('/api/update/arm',{target:part.target,epoch:Math.floor(Date.now()/1000)});
+ const body=new FormData();body.append('firmware',part.file,'firmware.tpfw');
+ const response=await fetch('/api/update',{method:'POST',body,signal:AbortSignal.timeout(180000)});
+ const result=await response.json();
+ if(!response.ok||!result.ok){
    let detail = updateErrors[result.error] || result.error || '上传失败。';
    if (Number.isInteger(result.received_bytes)) detail += ` 已接收 ${result.received_bytes} / ${result.expected_bytes} 字节。`;
    if (Number.isInteger(result.rp_error) && result.rp_error >= 0) {
@@ -1882,11 +1937,86 @@ $('update-upload').onclick = async () => {
    }
    if (Number.isInteger(result.rp_result) && result.rp_result >= 0) detail += ` 回执码 ${result.rp_result}。`;
    throw Error(detail);
+ }
+}
+async function prepareFirmwareUpdate() {
+ const held=await readJson('/api/system/rp',{op:1,argument:0});
+ if(!held.supported||!held.hold)throw Error('未收到主控停机确认，未开始写入。');
+ // Stop recording automatically. Existing RP begin-update releases its buffer.
+ const records=await readJson('/api/research',{op:2});
+ if(!records.supported||records.active)throw Error('记录尚未停止，未开始写入。');
+ return held;
+}
+function firmwareMatches(state,part,version) {
+ const board=part.target===2?'c3':'rp';
+ return state?.supported && state[board+'_version']===version && state[board+'_build_epoch']===part.build &&
+  !state.c3_trial && (part.target===2 || state.rp_capabilities>0&&state.rp_error===0&&state.rp_state===0);
+}
+async function waitFirmwareRestart(part,version,previousBoot) {
+ const end=Date.now()+120000;
+ while(Date.now()<end){
+  await new Promise(resolve=>setTimeout(resolve,2000));
+  if(document.hidden)throw Error('页面进入后台，已暂停后续升级。返回前台后重新选择同一包可继续。');
+  try{
+   const state=await readJson('/api/update',null,5000);
+   if(!firmwareMatches(state,part,version))continue;
+   if(part.target===1){
+    const rp=await readJson('/api/system/rp');
+    if(!rp.supported||rp.boot_id===previousBoot)continue;
+   }
+   return state;
+  }catch(error){if(Date.now()>=end)throw error;}
+ }
+ throw Error('未确认新固件启动成功，后续升级已停止。请核对两板版本后重新选择同一包继续。');
+}
+async function runFirmwareUpdate(plan,progress) {
+ let state=await readJson('/api/update');
+ let heldBoot=null;
+ if(!state.supported||state.c3_trial)throw Error('请等待 C3 完成试运行后再更新。');
+ if(plan.bundle && !(state.rp_capabilities>0))throw Error('双板更新需要 RP2350 已安装 A/B 版，请先通过 USB 安装。');
+ if(plan.bundle&&plan.parts.every(part=>firmwareMatches(state,part,plan.version))){
+  progress('两块设备已是此包的版本，无需重复更新。');return;
+ }
+ for(const part of plan.parts){
+  const board=part.target===2?'C3':'RP2350';
+  if(plan.bundle&&firmwareMatches(state,part,plan.version)){progress(board+' 已是此包版本，继续下一步。');continue;}
+  if(document.hidden)throw Error('请保持升级页面在前台，再重新选择同一包继续。');
+  progress('正在停止服务和记录，等待主控确认…');
+  const held=await prepareFirmwareUpdate();
+  heldBoot=held.boot_id;
+  progress('正在更新 '+board+'，请保持供电和网络连接。');
+  await uploadFirmwarePart(part);
+  if(!plan.bundle){progress('校验完成，目标板即将重启。恢复连接后请重新读取更新能力。');return;}
+  progress(board+' 已校验，正在等待重启和试运行确认…');
+  state=await waitFirmwareRestart(part,plan.version,held.boot_id);
+  if(part.target===1)heldBoot=null;
+  renderFirmwareVersions(state);
+ }
+ // If only C3 needed updating, the matching RP image was skipped but the
+ // main controller is still held. Reboot it to restore its saved run mode.
+ if(heldBoot!==null){
+  progress('主控固件已是此包版本，正在重启主控恢复服务…');
+  await readJson('/api/system/rp',{op:3,argument:0});
+  state=await waitFirmwareRestart(plan.parts.find(part=>part.target===1),plan.version,heldBoot);
+  renderFirmwareVersions(state);
+ }
+ progress('双板更新完成，已确认 C3 和 RP2350 运行 v'+plan.version+'。');
+}
+$('update-upload').onclick = async () => {
+ if($('update-upload').disabled)return;
+ const file=$('update-file').files[0],target=Number($('update-target').value),output=$('update-state');
+ let stage='';
+ firmwareTransfer=true;controls();
+ try{
+  output.textContent='正在检查固件包…';
+  const plan=await readUpdatePlan(file,target);
+  if(!confirm('更新会自动停止 CAN、车辆功能和记录，并重启'+(plan.bundle?' C3 和 RP2350':'目标设备')+'。未导出的记录可能被释放。请保持停车、稳定供电和网络连接，升级期间不要关闭或刷新本页。是否继续？')){
+   output.textContent='已取消更新。';return;
   }
-  $('update-file').value = '';
-  output.textContent = '校验完成，目标板即将重启。恢复连接后请重新读取更新能力。';
- } catch (error) { output.textContent = updateErrors[error.message] || error.message; }
- finally { firmwareTransfer = false; controls(); }
+  await runFirmwareUpdate(plan,text=>{stage=text;output.textContent=text;});
+  $('update-file').value='';
+ }catch(error){output.textContent=(stage?stage+' 更新已停止。':'')+(updateErrors[error.message]||error.message)+(stage?' 请核对两板版本和主控停机状态。':'');}
+ finally{firmwareTransfer=false;controls();void refreshOta();}
 };
 
 // Focused controls patch the latest acknowledged settings. Supplemental editors
@@ -2498,6 +2628,99 @@ let activeScreen = 'home', toastTimer;
 // Landscape instrument display. No extra requests to either board.
 const landscape = window.matchMedia('(orientation: landscape)');
 const dashMedia = $('dash-media'), wakeRetry = $('wake-retry');
+const fullscreenToggle = $('fullscreen-toggle');
+// iPhone home-screen web apps hide Safari chrome without the Fullscreen API.
+// Only enter native fullscreen where the browser advertises support.
+const appleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent || '') ||
+ /Mac/i.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1;
+const standaloneDisplay = window.matchMedia('(display-mode: standalone)');
+const nativeFullscreen = (/Android/i.test(navigator.userAgent || '') || appleMobile) &&
+ typeof document.documentElement.requestFullscreen === 'function' && document.fullscreenEnabled !== false;
+let fullscreenWanted = false, fullscreenPending = false, fullscreenOwned = false, fullscreenDismissed = false;
+function homeScreenDisplay() { return navigator.standalone === true || standaloneDisplay.matches; }
+function closeFullscreenGuide() {
+ const guide = $('fullscreen-guide');
+ if (guide.open) {
+  if (guide.close) guide.close();
+  else guide.removeAttribute('open');
+ }
+}
+function fullscreenIndicator() {
+ const standalone = appleMobile && homeScreenDisplay();
+ const guide = appleMobile && !nativeFullscreen && !standalone;
+ fullscreenToggle.hidden = !fullscreenWanted || standalone || !nativeFullscreen && !guide;
+ const active = document.fullscreenElement === document.documentElement;
+ fullscreenToggle.textContent = guide ? '全屏指南' : active ? '退出全屏' : '全屏';
+ fullscreenToggle.setAttribute('aria-pressed',String(active));
+ fullscreenToggle.title = guide ? '从主屏幕打开全屏仪表盘' : active ? '退出仪表盘全屏' : '全屏显示仪表盘';
+ if (!fullscreenWanted || standalone) closeFullscreenGuide();
+}
+function exitDashboardFullscreen() {
+ if (!fullscreenOwned) return;
+ // Keep ownership until an in-flight entry resolves so it can be exited then.
+ if (fullscreenPending && !document.fullscreenElement) return;
+ fullscreenOwned = false;
+ if (document.fullscreenElement === document.documentElement) {
+  try { Promise.resolve(document.exitFullscreen()).catch(()=>{}); } catch (_) {}
+ }
+}
+async function requestDashboardFullscreen() {
+ if (!nativeFullscreen || appleMobile && homeScreenDisplay() || !fullscreenWanted || fullscreenDismissed || fullscreenPending || document.fullscreenElement) return;
+ fullscreenPending = true;
+ fullscreenOwned = true;
+ try {
+  await document.documentElement.requestFullscreen({navigationUI:'hide'});
+  // Rotation, navigation and backgrounding may happen during the request.
+  if (!fullscreenWanted) exitDashboardFullscreen();
+ } catch (_) {
+  fullscreenOwned = false;
+ } finally {
+  fullscreenPending = false;
+  fullscreenIndicator();
+ }
+}
+function syncDashboardFullscreen(wanted) {
+ const changed = fullscreenWanted !== wanted;
+ fullscreenWanted = wanted;
+ if (!wanted) {
+  fullscreenDismissed = false;
+  exitDashboardFullscreen();
+ } else if (changed) void requestDashboardFullscreen();
+ fullscreenIndicator();
+}
+fullscreenToggle.onclick = () => {
+ if (!nativeFullscreen && appleMobile && !homeScreenDisplay()) {
+  const guide = $('fullscreen-guide');
+  if (guide.showModal) guide.showModal();
+  else guide.setAttribute('open','');
+  return;
+ }
+ if (document.fullscreenElement === document.documentElement) {
+  fullscreenDismissed = true;
+  exitDashboardFullscreen();
+ } else {
+  fullscreenDismissed = false;
+  void requestDashboardFullscreen();
+ }
+};
+$('fullscreen-guide-close').onclick = closeFullscreenGuide;
+document.addEventListener('fullscreenchange',()=>{
+ if (fullscreenOwned && !document.fullscreenElement && !fullscreenPending) {
+  fullscreenOwned = false;
+  fullscreenDismissed = fullscreenWanted;
+ }
+ fullscreenIndicator();
+});
+function dashboardFullscreenGesture(event) {
+ // Keep control, link and form gestures available for their own actions.
+ if (!event.isTrusted || event.target.closest('a,button,input,select,textarea,label,summary,video,[contenteditable]')) return;
+ void requestDashboardFullscreen();
+}
+if (nativeFullscreen) {
+ document.addEventListener('touchend',dashboardFullscreenGesture,{passive:true});
+ document.addEventListener('click',dashboardFullscreenGesture,{passive:true});
+}
+if (standaloneDisplay.addEventListener) standaloneDisplay.addEventListener('change',fullscreenIndicator);
 let screenLock = null, wakeGeneration = 0, awakeWanted = false, pageAway = false;
 let wakeTimer, wakeDisabled = false, mediaStarted = false, previousAudioType = null;
 let mediaAllowed = false, nativeDenied = false;
@@ -2603,6 +2826,7 @@ function syncInstrumentDisplay() {
  }
  if (!dashboard) wakeDisabled = false;
  const wanted = dashboard && !document.hidden && !pageAway;
+ syncDashboardFullscreen(wanted);
  if (wanted === awakeWanted) return;
  awakeWanted = wanted;
  if (wanted) {

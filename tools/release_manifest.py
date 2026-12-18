@@ -11,6 +11,7 @@ from firmware_version import VERSION
 ROOT=Path(__file__).resolve().parents[1]
 ARTIFACTS=['dist/rp2350/tesla_can_rp2350.uf2','dist/rp2350/tesla_can_rp2350.elf','dist/rp2350-ota/partition_installer.uf2','dist/rp2350-ota/tesla_can_rp2350.uf2','dist/rp2350-ota/tesla_can_rp2350.elf','dist/rp2350-ota/tesla_port_rp2350.tpfw','dist/esp32-c3/firmware.bin','dist/esp32-c3/tesla_port_c3_full.bin','dist/esp32-c3/tesla_port_c3.tpfw']
 MANIFEST=ROOT/'dist/release-manifest.json'
+ARTIFACTS.append(f'dist/tesla-can-v{VERSION}.tpbundle')
 def entry(path):
     data=path.read_bytes();return dict(bytes=len(data),sha256=hashlib.sha256(data).hexdigest())
 def sources():

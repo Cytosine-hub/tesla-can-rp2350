@@ -20,7 +20,7 @@ static void timing(){
  SettingsPolicyComposer p;assert(p.configure(options(true)));assert(!p.service(context(99)).valid());
  assert(p.evaluate(raw(),context(100)).valid());assert(!p.service(context(100)).valid());assert(!p.service(context(199)).valid());
  assert(p.service(context(200)).valid());assert(!p.service(context(200)).valid());
- auto f=raw(210);f.data[1]=90;assert(!p.evaluate(f,context(210)).valid());auto d=p.service(context(300));assert(d.valid()&&d.frame.data[1]==90&&d.frame.epoch==1&&d.frame.timestampMs==300);
+ auto f=raw(210);f.data[1]=90;assert(p.evaluate(f,context(210)).valid());auto d=p.service(context(300));assert(d.valid()&&d.frame.data[1]==90&&d.frame.epoch==1&&d.frame.timestampMs==300);
  assert(p.service(context(2710)).valid()&&p.serviceDeadline(2710)==2710);assert(!p.service(context(2711)).valid());
  assert(!p.service(context(2800)).valid());assert(p.evaluate(raw(2900),context(2900)).valid());
  auto summon=context(3000);summon.summonPriority=true;assert(!p.service(summon).valid());assert(!p.service(context(3100)).valid());
@@ -36,6 +36,17 @@ static void timing(){
  // All normal and remapped YL variants use the physical chassis mapping.
  auto yl=options(true,3);yl.config=featureDefaultsForVehicle(VEHICLE_MODEL_YL);yl.config.preview=featureBit(Feature::ServiceSettings);assert(p.configure(yl));
  assert(!p.evaluate(raw(6000,0),context(6000)).valid());assert(p.evaluate(raw(6000,1),context(6000)).valid());assert(p.service(context(6100)).frame.bus==1);
+ // Faster stock traffic retains every normal reply with burst enabled.
+ // Both paths must keep the same bytes, bus and DLC for all four modes.
+ for(unsigned mode=0;mode<4;++mode){
+  SettingsPolicyComposer normal,burst;assert(normal.configure(options(false,mode)));assert(burst.configure(options(true,mode)));
+  for(uint32_t at=7000;at<7200;++at){auto stock=raw(at);stock.data[0]=uint8_t(at);stock.data[1]=uint8_t(at>>2);
+   auto a=normal.evaluate(stock,context(at)),b=burst.evaluate(stock,context(at));
+   assert(a.valid()==b.valid());
+   if(a.valid()){assert(a.frame.bus==b.frame.bus&&a.frame.id==b.frame.id&&a.frame.dlc==b.frame.dlc);assert(!std::memcmp(a.frame.data,b.frame.data,6));}
+   auto extra=burst.service(context(at));if(extra.valid()){assert(at==7100);assert(extra.frame.data[0]==serviceRestoreByte(stock.data[0],mode));assert(extra.frame.data[1]==stock.data[1]);}
+  }
+ }
 }
 struct Wire{
  BusinessRuntime* runtime=nullptr;unsigned attempts=0;uint32_t token=0,generation=0,deadline=0;CanFrame last{};
@@ -49,14 +60,16 @@ static void runtime(){
  r.observe(raw(100),100);r.service(200);assert(w.attempts==0); // default virtual/silent execution
  r.synchronizeExecution(false,false,300);r.service(400);assert(w.attempts==0); // fresh input required after enabling output
  r.observe(raw(500),500);assert(w.attempts==1&&w.last.data[0]==0x12);w.ack(500);
- for(uint32_t at=501;at<=1500;++at){if(at%7==0)r.observe(raw(at),at);r.service(at);w.ack(at);}
- assert(w.attempts==11); // receive echo and timer together stay at ten attempts/second
- r.synchronizeExecution(true,false,1600);r.service(1700);assert(w.attempts==11);
- r.synchronizeExecution(false,false,1800);r.service(1900);assert(w.attempts==11);
- r.observe(raw(2000),2000);assert(w.attempts==12);w.ack(2000);
- r.synchronizeExecution(false,true,2010);r.service(2200);assert(w.attempts==12);
- r.synchronizeExecution(false,false,2300);r.observe(raw(2400),2400);assert(w.attempts==13);w.ack(2400);
- assert(r.action(22,2450));assert(!r.advancedConfiguration()[A::ServiceRestoreBurst]);r.service(2600);assert(w.attempts==13);
+ unsigned echoes=1;
+ for(uint32_t at=501;at<=1500;++at){if(at%7==0){r.observe(raw(at),at);++echoes;w.ack(at);}r.service(at);w.ack(at);}
+ assert(w.attempts==echoes+10); // normal replies plus ten independent timer attempts
+ const unsigned before=w.attempts;
+ r.synchronizeExecution(true,false,1600);r.service(1700);assert(w.attempts==before);
+ r.synchronizeExecution(false,false,1800);r.service(1900);assert(w.attempts==before);
+ r.observe(raw(2000),2000);assert(w.attempts==before+1);w.ack(2000);
+ r.synchronizeExecution(false,true,2010);r.service(2200);assert(w.attempts==before+1);
+ r.synchronizeExecution(false,false,2300);r.observe(raw(2400),2400);assert(w.attempts==before+2);w.ack(2400);
+ assert(r.action(22,2450));assert(!r.advancedConfiguration()[A::ServiceRestoreBurst]);r.service(2600);assert(w.attempts==before+2);
  // Legacy 128-byte settings migrate with mode=0 and burst=0, and packet sizes stay fixed.
  AdvancedSettings def,decoded;uint8_t bytes[128];assert(writeAdvancedSettings(def,bytes,sizeof bytes));assert(!bytes[84]&&!bytes[85]);assert(readAdvancedSettings(bytes,sizeof bytes,decoded));
  bytes[84]=4;assert(!readAdvancedSettings(bytes,sizeof bytes,decoded));bytes[84]=0;bytes[85]=2;assert(!readAdvancedSettings(bytes,sizeof bytes,decoded));
