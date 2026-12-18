@@ -50,6 +50,7 @@ class BusinessRuntime {
     fp.tsl9Sequence=next[F::Tsl9Sequence];fp.tsl9Window=next[F::Tsl9Window];fp.legacyTsl9Route=next[F::LegacyTsl9Route];
     fp.country=next[F::Country];fp.mapRegion=next[F::MapRegion];fp.visionBus=next[F::VisionBus];
     SettingsPolicyOptions sp;sp.config=config(kSettingsPolicyMask&~featureBit(Feature::FsdSettings));sp.apRegen=next[F::ApRegen];
+    sp.serviceMode=advanced_.settings[A::ServiceRestoreMode];sp.serviceBurst=advanced_.settings[A::ServiceRestoreBurst];
     R79PreviewOptions rp;rp.config=config(featureBit(Feature::R79)|featureBit(Feature::Summon));rp.bit18=next[F::R79Bit18];
     rp.preserveBit47=next[F::R79Preserve47];rp.quietReinject=next[F::R79Quiet];rp.quietDelayMs=next[F::R79Delay];
     rp.apGate={bool(next[F::R79ApGate]),uint8_t(next[F::R79ApMode]),uint8_t(next[F::R79ApDelay]),bool(next[F::R79AllowManual])};
@@ -78,7 +79,7 @@ class BusinessRuntime {
       input_.configure(next.configuration(),advanced_.settings)&&auxiliary_.configure(next.configuration(),advanced_.settings);
     if(!ok){state_.settings.disarm();clearContext();return false;}
     if(monitorService_&&serviceEnabled()!=bool(next[F::PreviewMask]&featureBit(Feature::ServiceSettings)))++serviceChanges_;
-    state_.settings=next;if(!restoring)restoreEligible_=false;clearContext();advance();return true;
+    state_.settings=next;if(!restoring)restoreEligible_=false;serviceLog_.release();clearContext();advance();return true;
   }
   bool configureAdvanced(const AdvancedSettings& next,uint32_t now){if(!advancedSettingsValid(next))return false;const auto old=advanced_.settings;advanced_.settings=next;if(configure(state_.settings,now))return true;advanced_.settings=old;return false;}
   bool restore(const BusinessSettings& business,const AdvancedSettings& advanced,uint32_t expected,uint32_t now){
@@ -91,6 +92,7 @@ class BusinessRuntime {
   void clearStatistics(){sink_.clearStatistics();state_.observed=state_.decisions=0;for(auto& count:state_.counts)count=0;for(auto& count:advanced_.counts)count=0;}
   void setSeed(uint32_t seed){seed_=seed?seed:0x52345634u;}
   void invalidate(uint32_t now){
+    serviceLog_.release();
     auto_.invalidate();frame_.invalidate();settings_.invalidate();r79_.invalidate();lighting_.invalidate();
     preheat_.invalidate(now);torque_.invalidate(now);shift_.invalidate();tlssc_.invalidate();continuous_.invalidate();blinker_.invalidate();input_.invalidate();auxiliary_.invalidate();clearContext();advance();
   }
@@ -98,6 +100,7 @@ class BusinessRuntime {
     if(!validFrame(f)||!f.epoch||f.flags)return;
     if(epochs_[f.bus]&&epochs_[f.bus]!=f.epoch)invalidate(now);
     epochs_[f.bus]=f.epoch;++state_.observed;
+    if(serviceLog_.recording()&&settings_.serviceInput(f,now))serviceLog_.observe(f,now);
     const auto c=state_.settings.configuration();
     const uint8_t logical=featureLogicalBus(c,f.bus);
     const uint8_t bodyInput=c.vehicle==VEHICLE_MODEL_YL?1:0;
@@ -139,7 +142,12 @@ class BusinessRuntime {
     if(selected(Feature::NagTorque)){const auto q=torque_.evaluate(f,now);syncTorqueRevocation(now);if(q.valid){emit(4,featureBit(Feature::NagTorque),q.frame,now,[this,q](bool ok,uint32_t at){torque_.reportVirtualResult(q,ok,at);});}}
   }
   void service(uint32_t now){
+    if(serviceLog_.allocated())serviceLog_.expire(now);
     if(!state_.settings[BusinessField::PreviewMask]&&!advancedActive())return;
+    if(sink_.enabled()&&selected(Feature::ServiceSettings)&&advanced_.settings[AdvancedField::ServiceRestoreBurst]&&settings_.serviceDue(now)){
+      const auto s=settings_.service(context(now));
+      if(s.valid())emit(11,s.changed,s.frame,now,[](bool,uint32_t){},settings_.serviceDeadline(now));
+    }
     if(selected(Feature::AutoBlinker)){const auto a=auto_.service(now);if(a.direction){lastDirection_=a.direction;lastAutoAt_=now;lastAutoToken_=a.token;
         CanFrame f;f.timestampMs=now;f.data[0]=a.direction;record(featureBit(Feature::AutoBlinker),f,now);(void)blinker_.request(a.direction,1,a.token,now);}}
     const auto rp=r79_.service(now,true);syncR79Revocation(now);if(rp.valid){auto d=compose(rp.frame,context(now));emit(0,rMask()|d.changed,d.valid()?d.frame:rp.frame,now,[this,rp](bool ok,uint32_t at){r79_.reportVirtualResult(rp,ok,at);},rp.deadline);}
@@ -200,6 +208,13 @@ class BusinessRuntime {
   Packet telemetry(unsigned page,uint32_t now,uint16_t sequence){const auto p=preheat_.status(now,true);const auto r=r79_.status(now);const uint32_t values[]={p.skip,p.autoOff,p.trip,p.bodyRx,uint32_t(p.heatWitness),r.priority,r.reason,uint32_t(r.authorized),r.deadlineSkips,uint32_t(continuous_.status().state),uint32_t(shift_.engineState().state),uint32_t(torque_.hState().base.phase),sink_.accepted(),sink_.rejected()};for(unsigned n=0;n<14;++n)telemetry_.set(31+n,values[n],now);return telemetry_.packet(page,now,state_.generation,sequence);}
   const BusinessSettings& configuration()const{return state_.settings;}
   const AdvancedSettings& advancedConfiguration()const{return advanced_.settings;}
+  bool serviceLogCommand(uint32_t operation,uint32_t now){
+    if(operation==0)serviceLog_.release();
+    else if(operation==1){if(!featureVehicleSelectionValid(state_.settings.configuration()))return false;return serviceLog_.start(now);}
+    else if(operation==2)serviceLog_.freeze();else return false;
+    return true;
+  }
+  Packet serviceLogPage(uint32_t boot,uint32_t index,uint16_t sequence,uint32_t now){serviceLog_.expire(now);return serviceLog_.page(boot,index,sequence);}
   uint32_t generation()const{return state_.generation;}
   bool parseConfiguration(const Packet& p,BusinessSettings& out)const{
     return readBusinessConfiguration(p,state_,out);
@@ -271,6 +286,7 @@ class BusinessRuntime {
   void(*proposalObserver_)(void*,const CanFrame&,uint32_t,uint8_t)=nullptr;void* proposalOwner_=nullptr;
   bool(*captureAction_)(void*,uint8_t,uint32_t)=nullptr;void* captureOwner_=nullptr;uint32_t manualToken_=0;bool doorPressed_=false;
   DeferredSink sink_;Telemetry telemetry_;
+  ServiceRestoreLog serviceLog_;
   uint32_t serviceChanges_=0;bool monitorService_=false;
   bool restoreEligible_=true;
   AdvancedState advanced_{};BlinkerPreview blinker_{};InputPreview input_{};AuxiliaryPreview auxiliary_{};

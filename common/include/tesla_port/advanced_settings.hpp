@@ -11,7 +11,7 @@ struct AdvancedSettings {
   uint32_t& operator[](AdvancedField f){return values[size_t(f)];}
   uint32_t operator[](AdvancedField f)const{return values[size_t(f)];}
   bool armed()const{using F=AdvancedField;return (*this)[F::ManualBlinker]||(*this)[F::DoorCancel]||(*this)[F::Window]||(*this)[F::SummonHeartbeat]||(*this)[F::InputEnabled]||(*this)[F::TorqueRightScroll]||(*this)[F::RightPeriodic];}
-  void disarm(){using F=AdvancedField;for(auto f:{F::ManualBlinker,F::DoorCancel,F::Window,F::SummonHeartbeat,F::InputEnabled,F::TorqueRightScroll,F::RightPeriodic})(*this)[f]=0;}
+  void disarm(){using F=AdvancedField;for(auto f:{F::ManualBlinker,F::DoorCancel,F::Window,F::SummonHeartbeat,F::InputEnabled,F::TorqueRightScroll,F::RightPeriodic,F::ServiceRestoreBurst})(*this)[f]=0;}
   ModeHConfigPure modeH()const{
     using F=AdvancedField;auto c=modeHDefaultConfigPure();
     c.base.waitMinMs=(*this)[F::HWaitMin];c.base.waitMaxMs=(*this)[F::HWaitMax];

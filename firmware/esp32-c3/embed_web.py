@@ -3,6 +3,7 @@
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
 import time
 
@@ -28,7 +29,7 @@ header.parent.mkdir(parents=True, exist_ok=True)
 version = (project / "VERSION").read_text().strip()
 with header.open("w", encoding="utf-8") as output:
     output.write("#pragma once\n#include <Arduino.h>\n")
-    output.write(f"static constexpr uint32_t port_c3_build_epoch = {int(time.time())}u;\n")
+    output.write(f"static constexpr uint32_t port_c3_build_epoch = {int(os.environ.get('SOURCE_DATE_EPOCH', time.time()))}u;\n")
     output.write(f'static constexpr char port_c3_version[] = "{version}";\n')
     for name, data in assets.items():
         blob = gzip.compress(data, mtime=0)

@@ -4,6 +4,18 @@ RP2350 负责三路 CAN 通信和本地信号处理，ESP32-C3 提供 Wi-Fi 管�
 
 [下载最新固件](https://github.com/Cytosine-hub/tesla-can-rp2350/releases/latest) · [第三方来源与许可](THIRD_PARTY_NOTICES.md) · [GPLv3](LICENSE)
 
+## v0.4.4 更新
+
+本版两块板均为 v0.4.4，新增一个 `.tpbundle` 文件更新双板。新版页面确认提示后自动停止 CAN、车辆功能和研究记录，先更新 C3 并等待试运行确认，再更新 RP2350。主控需要已安装 A/B 版。
+
+**旧版 C3 页面首次升级需要先安装一次 C3 单板包。** 先在旧页面停止研究记录、停机并等待确认，选择 ESP32-C3 并上传 `tesla_port_c3-v0.4.4.tpfw`。重启、试运行完成后重新加载页面，再选择「双板统一升级」和 `tesla-can-v0.4.4.tpbundle`，点「开始更新」。流程将跳过已确认安装的同一构建，继续更新主控。以后使用统一包时无需单独点停机。详细步骤与首次 USB 安装方法见 [v0.4.4 Release](https://github.com/Cytosine-hub/tesla-can-rp2350/releases/tag/v0.4.4)。
+
+服务恢复修正了打开补发后压低即时回发频率的问题。即时回发继续按原车输入判断，额外补发独立限速为每 100 毫秒一次，默认关闭。尚未在实车验证该修正是否解决全部失效现象。
+
+iPhone 使用 Safari「共享 → 添加到主屏幕」，开启「作为网页 App 打开」（如有），从桌面图标启动后可隐藏浏览器地址栏和工具栏。普通 Safari 标签页提供「全屏指南」，系统状态栏和手势条由 iOS 控制。
+
+本版通过离线与 WebKit/Chrome 模拟验证，尚未完成手机真机、实车及真实双板统一 OTA 验证。更新期间保持网页在前台，不刷新或关闭。中断后重新连接并选择同一统一包，可跳过已确认安装的板。两块板分别升级与回滚，可能暂时处于不同版本。
+
 ## 功能
 
 - 手机横屏显示车速、挡位、驾驶模式及三路总线状态。前台每 0.5 秒读取精简车况，后台暂停轮询。
@@ -45,4 +57,14 @@ curl -fL https://codeload.github.com/h2zero/NimBLE-Arduino/tar.gz/refs/tags/2.3.
 echo "a587d8f28e07a86f3d36465091b94fd4e3375d0045f0ed496538175a11a46b19  .deps/NimBLE-Arduino-2.3.6.tar.gz" | shasum -a 256 -c - && pio run -d firmware/esp32-c3
 ```
 
-PlatformIO 在编译时将 `web/` 下的页面和字段定义嵌入固件。构建目录中的 `firmware.bin` 为应用镜像。首次 USB 安装可使用 Releases 里的 `full.bin`，网页升级只接受匹配板型的 `.tpfw`。
+PlatformIO 在编译时将 `web/` 下的页面和字段定义嵌入固件。构建目录中的 `firmware.bin` 为应用镜像。首次 USB 安装可使用 Releases 里的 `full.bin`，单板网页升级使用匹配板型的 `.tpfw`，双板升级使用新版页面的 `.tpbundle`。
+
+### 生成升级文件
+
+完成 C3 与 RP2350 A/B 构建后，运行以下必要的打包步骤。输出两块板的 TPFW、一个 TPFB 统一包和 SHA-256 校验文件。
+
+```sh
+python3 firmware/package_release.py --rp-build build/ab --output release
+```
+
+TPFB 容器保留两段完整 TPFW 以及构建时间，浏览器分段上传，各板继续独立校验和试运行。首次 USB 安装所需的 C3 `full.bin` 与 RP 分区安装 UF2 可直接下载 Release 附件。

@@ -451,6 +451,24 @@
       "max": 4093,
       "width": 2,
       "offset": 82
+    },
+    {
+      "key": "service_restore_mode",
+      "label": "服务恢复模式",
+      "default": 0,
+      "min": 0,
+      "max": 3,
+      "width": 1,
+      "offset": 84
+    },
+    {
+      "key": "service_restore_burst",
+      "label": "服务恢复 100 毫秒补发",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "width": 1,
+      "offset": 85
     }
   ]
 }

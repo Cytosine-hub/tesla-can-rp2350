@@ -2,6 +2,7 @@
 #pragma once
 #include "frame_policy.hpp"
 #include "pedal_map_session_pure.h"
+#include "service_restore.hpp"
 
 namespace tesla_port {
 // Adapted from upstream vehicle_logic.h, service_settings.h and fsd_settings.h.
@@ -10,6 +11,8 @@ struct SettingsPolicyOptions {
   FeatureConfiguration config{};
   bool fsdValue=false, fsdSuspendAp=false;
   uint8_t apRegen=AP_DRIVE_REGEN_REDUCED_RAW;
+  uint8_t serviceMode=0;
+  bool serviceBurst=false;
 };
 constexpr uint32_t kSettingsPolicyMask=featureBit(Feature::PedalMap)|
     featureBit(Feature::ApDriveProfile)|featureBit(Feature::ServiceSettings)|featureBit(Feature::FsdSettings);
@@ -19,10 +22,29 @@ class SettingsPolicyComposer {
   uint32_t serviceProposed()const{return serviceProposed_;}
   bool configure(const SettingsPolicyOptions& options) {
     if(!featureConfigurationValid(options.config)||options.config.requested||
-       (options.config.preview&~kSettingsPolicyMask)||!apDriveRegenRawSelectablePure(options.apRegen))return false;
+       (options.config.preview&~kSettingsPolicyMask)||options.serviceMode>3||!apDriveRegenRawSelectablePure(options.apRegen))return false;
     options_=options;invalidate();return true;
   }
-  void invalidate(){pedalMapSessionClearPure(pedal_);stockSeen_=false;stockRaw_=0xff;stockAt_=0;gear_=-1;for(auto& epoch:epochs_)epoch=0;}
+  void invalidate(){pedalMapSessionClearPure(pedal_);stockSeen_=false;stockRaw_=0xff;stockAt_=0;gear_=-1;clearService();for(auto& epoch:epochs_)epoch=0;}
+  bool serviceInput(const CanFrame& f,uint32_t now)const{
+    const auto& c=options_.config;
+    return featureVehicleSelectionValid(c)&&validFrame(f)&&!f.flags&&f.epoch&&uint32_t(now-f.timestampMs)<=100&&
+      f.id==0x331&&f.dlc==6&&featureLogicalBus(c,f.bus)==(c.vehicle==VEHICLE_MODEL_YL?2:1);
+  }
+  bool serviceDue(uint32_t now)const{return serviceSeen_&&uint32_t(now-serviceTxAt_)>=100;}
+  FramePolicyDecision service(const FramePolicyContext& c){
+    FramePolicyDecision out;
+    if(!options_.serviceBurst||!selected(Feature::ServiceSettings)||!serviceSeen_)return out;
+    if(serviceBlocked(c)||uint32_t(c.now-serviceRaw_.timestampMs)>2500){clearService();return out;}
+    if(uint32_t(c.now-serviceTxAt_)<100)return out;
+    serviceTxAt_=c.now;out.frame=serviceRaw_;out.frame.timestampMs=c.now;
+    out.frame.data[0]=serviceRestoreByte(out.frame.data[0],options_.serviceMode);
+    out.changed=featureBit(Feature::ServiceSettings);++serviceProposed_;return out;
+  }
+  uint32_t serviceDeadline(uint32_t now)const{
+    const uint32_t remaining=2500u-uint32_t(now-serviceRaw_.timestampMs);
+    return now+(remaining<80?remaining:80);
+  }
   bool requestPedal(uint8_t target,const FramePolicyContext& context) {
     if(!pedalMapRawSelectablePure(target))return false;
     if(target==PEDAL_MAP_RAW_STOCK){pedalMapSessionClearPure(pedal_);return true;}
@@ -60,10 +82,20 @@ class SettingsPolicyComposer {
       if(out.changed){data[6]=uint8_t((data[6]&15u)|(((data[6]>>4)+1u)&15u)<<4);data[7]=teslaAdditiveChecksumPure(0x334,data);}
     }
     if(selected(Feature::ServiceSettings)&&logical==chassisBus&&source.id==0x331&&source.dlc==6){
-      if((data[0]&0x3fu)==0x1bu)++serviceMatched_;
-      else{
+      if(serviceBlocked(context)){clearService();return out;}
+      const auto target=serviceRestoreByte(data[0],options_.serviceMode);
+      const bool matched=data[0]==target;
+      if(matched)++serviceMatched_;
+      bool due=!matched;
+      if(options_.serviceBurst){
+        // The optional timer adds echoes. It must never throttle the normal
+        // response to each stock frame, or delay it behind a timer tick.
+        if(!serviceSeen_)serviceTxAt_=context.now;
+        serviceRaw_=source;serviceSeen_=true;
+      }
+      if(due){
         ++serviceProposed_;
-        data[0]=uint8_t((data[0]&0xc0u)|0x1bu);
+        data[0]=target;
         out.changed|=featureBit(Feature::ServiceSettings);
       }
     }
@@ -76,6 +108,9 @@ class SettingsPolicyComposer {
   }
   const PedalMapSessionPure& pedalSession()const{return pedal_;}
  private:
+  bool serviceBlocked(const FramePolicyContext& c)const{return c.summonPriority&&options_.config.vehicle!=VEHICLE_MODEL_YL;}
+  void clearService(){serviceSeen_=false;serviceTxAt_=0;}
+  CanFrame serviceRaw_{};uint32_t serviceTxAt_=0;bool serviceSeen_=false;
   bool selected(Feature f)const{return (options_.config.preview&featureBit(f))!=0;}
   static bool fresh(const FramePolicyContext& c){return c.apValid&&uint32_t(c.now-c.apAt)<=kStaleMs;}
   static bool manual(const FramePolicyContext& c){return fresh(c)&&!c.summonPriority&&dasStateManualPure(true,c.apState);}

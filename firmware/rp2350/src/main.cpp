@@ -150,6 +150,7 @@ static void dispatch(uint8_t source, const Packet& p) {
   if(p.type==PacketType::UpdateCommand){
     UpdateRequest request;bool ok=readUpdateRequest(p,request);
     if(ok&&request.op==1){ok=driver::held()&&!research.status().active&&research.release();loggerActive=false;}
+    if(ok&&request.op==1)features.business().serviceLogCommand(0,nowMs());
     if(ok)ok=ota::command(request,status.bootId,nowMs());
     outputs[source].enqueue(resultPacket(p.sequence,ok?ResultCode::Ok:ResultCode::Invalid));
     outputs[source].enqueue(ota::status(p.sequence,status.bootId,ok&&request.op==kReadUpdateVersion));
@@ -169,6 +170,13 @@ static void dispatch(uint8_t source, const Packet& p) {
       if(!driver::enqueue({{},p.sequence,source,nowMs(),control}))outputs[source].enqueue(resultPacket(p.sequence,ResultCode::Busy));
       return;}
     ResultCode result=ResultCode::Ok;
+    if(command.op==15||command.op==16){
+      if(command.op==15&&!features.business().serviceLogCommand(command.argument,nowMs())){outputs[source].enqueue(resultPacket(p.sequence,ResultCode::Busy));return;}
+      const auto response=features.business().serviceLogPage(status.bootId,command.op==16?command.argument:0,p.sequence,nowMs());
+      outputs[source].enqueue(resultPacket(p.sequence,response.size?ResultCode::Ok:ResultCode::Invalid));
+      if(response.size)outputs[source].enqueue(response);
+      return;
+    }
     if(command.op==12){
       if(!driver::held())result=ResultCode::Busy;
       else{
