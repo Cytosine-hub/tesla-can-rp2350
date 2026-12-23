@@ -171,7 +171,9 @@ int main(int argc,char** argv) {
     const auto fixture=featureFixture();uint32_t raw=0;CHECK(packFeaturePreviewSettings(fixture.settings,raw));
     std::printf("%u:",raw);uint8_t wire[kWireCapacity];
     const auto n=encodePacket(featureSnapshotPacket(fixture,123),wire,sizeof(wire));
-    for(size_t i=0;i<n;++i)std::printf("%02x",wire[i]);std::puts("");return 0;
+    for(size_t i=0;i<n;++i)std::printf("%02x",wire[i]);
+    std::puts("");
+    return 0;
   }
   defaultOffAndModels(); admission(); blinkerDefaultDelayAndOneShot();
   blinkerBlockedLaneAndOpposite(); blinkerCancellationAndRollover(); portablePolicySmoke();

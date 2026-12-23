@@ -13,12 +13,17 @@ int main(int argc,char** argv){try{
   BusinessSettings settings;BusinessRuntime runtime;if(!readBusinessSettings(data,sizeof(data),settings)||!runtime.configure(settings,0))throw std::runtime_error("invalid settings");
   bool seen=false;uint32_t previous=0;std::string line;
   while(std::getline(std::cin,line)){
-    if(line.size()>256)throw std::runtime_error("input too long");std::istringstream input(line);std::string s[7],extra;
-    for(auto& token:s)if(!(input>>token))throw std::runtime_error("incomplete frame");uint32_t observedAt=number(s[0]);if(input>>extra){observedAt=number(extra);if(input>>extra)throw std::runtime_error("extra frame field");}
+    if(line.size()>256)throw std::runtime_error("input too long");
+    std::istringstream input(line);std::string s[7],extra;
+    for(auto& token:s)if(!(input>>token))throw std::runtime_error("incomplete frame");
+    uint32_t observedAt=number(s[0]);
+    if(input>>extra){observedAt=number(extra);if(input>>extra)throw std::runtime_error("extra frame field");}
     CanFrame f;f.timestampMs=number(s[0]);const auto bus=number(s[1]),flags=number(s[3]),dlc=number(s[4]);if(bus>2||flags>3||dlc>8)throw std::runtime_error("frame bounds");
     f.bus=bus;f.id=number(s[2]);f.flags=flags;f.dlc=dlc;f.epoch=number(s[5]);if(s[6]=="-")s[6].clear();if(s[6].size()!=2*f.dlc)throw std::runtime_error("DLC/data mismatch");
-    for(unsigned n=0;n<f.dlc;++n)f.data[n]=number(s[6].substr(2*n,2),16);if(!validFrame(f)||!f.epoch)throw std::runtime_error("invalid frame");
-    if(seen&&uint32_t(observedAt-previous)>0x7fffffffu)runtime.invalidate(observedAt);previous=observedAt;seen=true;
+    for(unsigned n=0;n<f.dlc;++n)f.data[n]=number(s[6].substr(2*n,2),16);
+    if(!validFrame(f)||!f.epoch)throw std::runtime_error("invalid frame");
+    if(seen&&uint32_t(observedAt-previous)>0x7fffffffu)runtime.invalidate(observedAt);
+    previous=observedAt;seen=true;
     runtime.observe(f,observedAt);runtime.service(observedAt);const auto p=businessSnapshotPacket(runtime.snapshot(observedAt),0);static const char digits[]="0123456789abcdef";
     std::string output;output.reserve(2*p.size);for(size_t n=0;n<p.size;++n){output+=digits[p.payload[n]>>4];output+=digits[p.payload[n]&15];}std::cout<<output<<'\n';
   }

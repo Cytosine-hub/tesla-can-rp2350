@@ -244,12 +244,16 @@ int main(int argc, char** argv) {
   if (argc == 2 && std::strcmp(argv[1], "--diagnostics-golden") == 0) {
     const auto packet = linkDiagnosticsPacket(diagnosticFixture(), 77);
     uint8_t wire[kWireCapacity]; const auto size = encodePacket(packet, wire, sizeof(wire));
-    for (size_t i = 0; i < size; ++i) std::printf("%02x", wire[i]); std::puts(""); return 0;
+    for (size_t i = 0; i < size; ++i) std::printf("%02x", wire[i]);
+    std::puts("");
+    return 0;
   }
   if (argc == 2 && std::strcmp(argv[1], "--golden") == 0) {
     const auto packet = commandPacket(0x1234, {Operation::SetBitrate, 2, 500000});
     uint8_t wire[kWireCapacity]; const auto size = encodePacket(packet, wire, sizeof(wire));
-    for (size_t i = 0; i < size; ++i) std::printf("%02x", wire[i]); std::puts(""); return 0;
+    for (size_t i = 0; i < size; ++i) std::printf("%02x", wire[i]);
+    std::puts("");
+    return 0;
   }
   run("COBS/CRC variable-length round trips", protocolRoundtrips);
   run("bounded transport batches, partial writes and wraparound", outputBatches);
