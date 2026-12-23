@@ -3,7 +3,7 @@
 #include "business_model.hpp"
 namespace tesla_port {
 // Upstream S3XY action numbers, restricted to implemented preview handlers.
-constexpr uint32_t kBusinessActionMask=((1u<<23)-1)&~1u;
+constexpr uint32_t kBusinessActionMask=((1u<<25)-1)&~1u;
 struct BusinessAction {uint32_t boot=0,generation=0,bridgeBoot=0,session=0,token=0;uint16_t age=0;uint8_t slot=0,gesture=0,action=0;};
 inline bool businessActionValid(const BusinessAction& a){return a.slot<3&&a.gesture>=1&&a.gesture<=3&&a.action<32&&(kBusinessActionMask&(1u<<a.action))&&a.bridgeBoot&&a.session&&a.token&&a.age<=500;}
 inline Packet businessActionPacket(const BusinessAction& a,uint16_t sequence){

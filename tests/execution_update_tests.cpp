@@ -43,8 +43,32 @@ static void r79RevocationTests(){
   f.id=0x3fd;f.data[0]=1;f.timestampMs=106;runtime.observe(f,106);
   assert(peer.submitted==2&&peer.token>staleToken);
 }
+static void strobeRevocationTests(){
+  Fake peer;BusinessRuntime runtime;runtime.bindExecution(submit,barrier,&peer,revoke);
+  using F=BusinessField;BusinessSettings s;s[F::Vehicle]=VEHICLE_MODEL_3_LEGACY;s[F::Turn]=TURN_SIGNAL_STALK;
+  s[F::PreviewMask]=featureBit(Feature::Lighting);s[F::LightingStrobe]=1;
+  assert(runtime.configure(s,0));runtime.execution(true,0);assert(!runtime.action(23,0));
+  CanFrame f;f.epoch=1;f.dlc=8;f.timestampMs=100;f.bus=1;f.id=0x118;f.data[2]=0x20;runtime.observe(f,100);
+  f.bus=2;f.id=0x257;f.data[1]=0x40;f.data[2]=31;runtime.observe(f,100);
+  f={};f.epoch=1;f.dlc=4;f.timestampMs=100;f.bus=0;f.id=0x249;f.data[0]=leftStalkChecksumPure(f.data,0);runtime.observe(f,100);
+  assert(runtime.action(23,100));runtime.service(100);
+  assert(peer.submitted==1&&peer.kind==12&&peer.deadline==120);
+  const auto token=peer.token,generation=peer.generation;
+  assert(runtime.action(24,101));assert(peer.revokedMask==(1u<<12)&&peer.revokedToken==token);
+  runtime.executionResult(token,generation,true,102);runtime.service(120);assert(peer.submitted==1);
+  assert(runtime.action(23,121));runtime.service(121);assert(peer.submitted==2);
+  const auto secondToken=peer.token;
+  f={};f.epoch=1;f.dlc=8;f.timestampMs=122;f.bus=1;f.id=0x118;f.data[2]=0x80;runtime.observe(f,122);
+  f.timestampMs=123;f.bus=2;f.id=0x257;f.data[1]=0x50;f.data[2]=31;runtime.observe(f,123); // nonzero speed
+  assert(peer.revokedToken!=secondToken&&!runtime.action(23,123)); // still running
+  runtime.service(401); // stalk template is now older than 300 ms
+  assert(peer.revokedMask==(1u<<12)&&peer.revokedToken==secondToken);
+  assert(!runtime.action(23,401));
+  f={};f.epoch=1;f.dlc=4;f.timestampMs=402;f.bus=0;f.id=0x249;f.data[0]=leftStalkChecksumPure(f.data,0);runtime.observe(f,402);
+  assert(runtime.action(23,402));runtime.service(402);assert(peer.submitted==3);
+}
 int main(int argc,char**){
-  deadlineTests();r79RevocationTests();
+  deadlineTests();r79RevocationTests();strobeRevocationTests();
   if(argc>1){BusinessRuntime runtime;hex(advancedSnapshotPacket(runtime.advancedSnapshot(100),123));ResearchCapture<8,32> capture;capture.start(ResearchMode::Raw,100);CanFrame frame;frame.id=0x399;frame.epoch=1;frame.dlc=8;frame.timestampMs=110;capture.observe(frame,111);capture.mark(0,112);capture.stop();hex(capture.metadata(123));Packet p;assert(capture.page(capture.status().session,0,123,p));hex(p);SystemState s;s.boot=123;s.silent=false;s.execution=true;hex(systemStatePacket(s,123));hex(runtime.telemetry(0,100,123));hex(runtime.telemetry(1,100,123));return 0;}
   DeferredSink sink;Fake peer;sink.bind(submit,barrier,&peer);sink.generation(7);assert(peer.barrier==7&&!sink.enabled());CanFrame f;f.id=0x370;f.epoch=1;f.dlc=8;assert(businessFrameAllowed(f));f.id=0x123;assert(!businessFrameAllowed(f));f.id=0x370;f.flags=1;assert(!businessFrameAllowed(f));f.flags=0;
   f.id=0x229;f.dlc=3;assert(businessFrameAllowed(f));f.id=0x678;f.dlc=7;assert(businessFrameAllowed(f));f.id=0x39b;f.dlc=8;assert(businessFrameAllowed(f));f.id=0x370;

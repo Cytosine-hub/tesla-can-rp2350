@@ -49,8 +49,8 @@ static void timing(){
  }
 }
 struct Wire{
- BusinessRuntime* runtime=nullptr;unsigned attempts=0;uint32_t token=0,generation=0,deadline=0;CanFrame last{};
- static bool submit(void* owner,const CanFrame& f,uint32_t t,uint32_t g,uint8_t kind,uint32_t end){auto& w=*static_cast<Wire*>(owner);assert(kind==11);++w.attempts;w.token=t;w.generation=g;w.deadline=end;w.last=f;return true;}
+ BusinessRuntime* runtime=nullptr;unsigned attempts=0;uint32_t token=0,generation=0,deadline=0;CanFrame last{};uint8_t kind=0;
+ static bool submit(void* owner,const CanFrame& f,uint32_t t,uint32_t g,uint8_t kind,uint32_t end){auto& w=*static_cast<Wire*>(owner);assert(kind==11||kind==13||kind==14);w.kind=kind;++w.attempts;w.token=t;w.generation=g;w.deadline=end;w.last=f;return true;}
  void ack(uint32_t now){runtime->executionResult(token,generation,true,now);}
 };
 static void runtime(){
@@ -74,6 +74,152 @@ static void runtime(){
  AdvancedSettings def,decoded;uint8_t bytes[128];assert(writeAdvancedSettings(def,bytes,sizeof bytes));assert(!bytes[84]&&!bytes[85]);assert(readAdvancedSettings(bytes,sizeof bytes,decoded));
  bytes[84]=4;assert(!readAdvancedSettings(bytes,sizeof bytes,decoded));bytes[84]=0;bytes[85]=2;assert(!readAdvancedSettings(bytes,sizeof bytes,decoded));
 }
+static void wakeReplay(){
+  auto cfg=options().config;ServiceWakeReplay p;p.configure(cfg,true,0);
+  auto traffic=raw(100);traffic.id=0x118;traffic.dlc=8;
+  assert(!p.observe(traffic,100,0)&&!p.service(context(100),0).valid());
+  assert(p.observe(raw(120),120,0));assert(!p.persistReady(169)&&p.persistReady(170));
+  const auto cache=p.cache();assert(cache.valid&&cache.data[0]==0x24&&p.cacheState()==1);p.persistenceResult(true);assert(p.cacheState()==2);
+  for(uint8_t mode=0;mode<4;++mode){
+    ServiceWakeReplay reboot;reboot.configure(cfg,true,mode);reboot.load(cache);
+    assert(!reboot.service(context(200),mode).valid()); // bus must be awake
+    traffic=raw(200,0);traffic.id=0x118;reboot.observe(traffic,200,mode);
+    assert(!reboot.service(context(200),mode).valid());
+    traffic.bus=1;traffic.epoch=9;reboot.observe(traffic,200,mode);
+    auto d=reboot.service(context(200),mode);
+    assert(d.valid()&&d.frame.epoch==9&&d.frame.bus==1&&d.frame.dlc==6);
+    assert(d.frame.data[0]==serviceRestoreByte(cache.data[0],mode));
+    assert(!std::memcmp(d.frame.data+1,cache.data+1,5));
+    assert(!reboot.service(context(249),mode).valid()&&reboot.service(context(250),mode).valid());
+    auto stock=raw(260,1,9);stock.data[0]=0x24;
+    assert(reboot.observe(stock,260,mode));reboot.echoResult(reboot.stockSequence(),true);
+    assert(!reboot.service(context(400),mode).valid());
+    reboot.echoResult(reboot.stockSequence(),false);assert(reboot.service(context(400),mode).valid());
+    traffic.timestampMs=6400;reboot.observe(traffic,6400,mode);assert(reboot.service(context(6400),mode).valid());
+    reboot.pause();assert(!reboot.service(context(6450),mode).valid());
+    traffic.epoch=11;traffic.timestampMs=6500;reboot.observe(traffic,6500,mode);
+    assert(reboot.service(context(6500),mode).frame.epoch==11);
+  }
+  ServiceWakeReplay limit;limit.configure(cfg,true,0);limit.load(cache);
+  unsigned count=0;for(uint32_t now=100;now<=60100;++now){
+    if(now%100==0){traffic=raw(now);traffic.id=0x118;limit.observe(traffic,now,0);}
+    if(limit.service(context(now),0).valid())++count;
+  }
+  assert(count==600&&!limit.service(context(60100),0).valid());
+  // Repeated driver epochs during a window must not reset the bounded budget.
+  ServiceWakeReplay restarting;restarting.configure(cfg,true,0);restarting.load(cache);
+  count=0;for(uint32_t now=100;now<=60100;now+=10){
+    traffic=raw(now,1,now/100+1);traffic.id=0x118;restarting.observe(traffic,now,0);
+    if(restarting.service(context(now),0).valid())++count;
+  }
+  assert(count==600);
+  auto yl=featureDefaultsForVehicle(VEHICLE_MODEL_YL);yl.preview=featureBit(Feature::ServiceSettings);
+  limit.configure(yl,true,0);limit.load(cache);assert(!limit.enabled()&&!limit.cache().valid);
+  cfg.buses[1]=2;cfg.buses[2]=1;limit.configure(cfg,true,0);limit.load(cache);assert(!limit.cache().valid);
+}
+static void wakePersistence(){
+  const auto cfg=options().config;
+  ServiceWakeReplay p;p.configure(cfg,true,0);
+  auto stock=raw(100);
+  assert(p.observe(stock,100,0)&&p.cacheState()==1);
+  assert(!p.persistReady(149)&&p.persistReady(150)); // first cache can be saved without waiting five minutes
+  p.persistenceAttempted(150);p.persistenceResult(true);
+  assert(p.cacheState()==2&&!p.persistReady(150));
+  const auto persisted=p.cache();
+  // Changes are reflected immediately in RAM but cannot consume more flash
+  // writes during the first five minutes. A fresh, stable sample is required.
+  auto changed=raw(200);changed.data[1]^=0x10;
+  assert(p.observe(changed,200,0)&&p.cacheState()==3);
+  for(uint32_t at:{1200u,2200u}){changed.timestampMs=at;p.observe(changed,at,0);}
+  assert(!p.persistReady(2250));
+  // A stream of changing bytes never settles, even after the cooldown.
+  for(uint32_t at=300150;at<=304150;at+=1000){
+    changed.timestampMs=at;changed.data[2]^=0x01;p.observe(changed,at,0);
+    assert(!p.persistReady(at+50));
+  }
+  // Three equal observations across two seconds allow a single replacement.
+  changed.timestampMs=305150;p.observe(changed,305150,0);
+  assert(!p.persistReady(305199));
+  changed.timestampMs=306150;p.observe(changed,306150,0);
+  assert(p.persistReady(306200));
+  p.persistenceAttempted(306200);p.persistenceResult(false);
+  assert(p.writeFailed()&&p.cacheState()==3&&!p.persistReady(306250));
+  // No tight retry loop after a failed flash operation. Keep the older
+  // durable payload available and retry only after the cooldown.
+  for(uint32_t at:{604200u,605200u,606200u}){
+    changed.timestampMs=at;p.observe(changed,at,0);
+  }
+  assert(p.persistReady(606250));p.persistenceAttempted(606250);p.persistenceResult(true);
+  assert(!p.writeFailed()&&p.cacheState()==2&&!p.persistReady(606300));
+
+  ServiceWakeReplay reboot;reboot.configure(cfg,true,0);reboot.load(persisted);
+  assert(reboot.observe(raw(50),50,0)&&reboot.cacheState()==2&&!reboot.persistReady(100));
+  auto different=raw(100);different.data[1]^=0x20;
+  for(uint32_t at:{100u,1100u,2100u}){
+    different.timestampMs=at;reboot.observe(different,at,0);
+  }
+  assert(reboot.cacheState()==3&&!reboot.persistReady(2150)); // boot has no durable write timestamp
+  for(uint32_t at:{298000u,298100u,298200u}){
+    different.timestampMs=at;reboot.observe(different,at,0);
+  }
+  assert(!reboot.persistReady(300150)); // the observations span only 200 ms
+  different.timestampMs=300200;reboot.observe(different,300200,0);
+  assert(reboot.persistReady(300250));
+  reboot.persistenceAttempted(300250);reboot.persistenceResult(true);
+  assert(reboot.cacheState()==2);
+
+  // A long gap, changed epoch or feature pause restarts stability evidence.
+  different.data[4]^=0x55;
+  for(uint32_t at:{600000u,601000u,602000u}){
+    different.timestampMs=at;reboot.observe(different,at,0);
+  }
+  assert(reboot.persistReady(602050));
+  different.timestampMs=605000;reboot.observe(different,605000,0);
+  assert(!reboot.persistReady(605050));
+  different.timestampMs=606000;different.epoch=2;reboot.observe(different,606000,0);
+  assert(!reboot.persistReady(606050));
+}
+static void wakeRuntime(){
+  using A=AdvancedField;using B=BusinessField;BusinessRuntime r;BusinessSettings b;
+  b[B::Vehicle]=VEHICLE_MODEL_3_HIGHLAND;b[B::Turn]=TURN_SIGNAL_STALKLESS;b[B::PreviewMask]=featureBit(Feature::ServiceSettings);
+  assert(r.configure(b,1));AdvancedSettings a;a[A::ServiceRestoreWake]=1;a[A::ServiceRestoreBurst]=1;assert(r.configureAdvanced(a,2));
+  ServiceRestoreCache cache;auto c=b.configuration();cache.valid=true;cache.vehicle=c.vehicle;cache.turn=c.turnSignal;std::memcpy(cache.buses,c.buses,3);cache.data[0]=0x24;
+  r.loadWakeCache(cache);Wire w;w.runtime=&r;r.bindExecution(Wire::submit,nullptr,&w);
+  r.execution(true,5);auto traffic=raw(100);traffic.id=0x118;traffic.dlc=8;r.observe(traffic,100);r.service(100);
+  assert(w.kind==14&&w.attempts==1);auto snapshot=r.advancedSnapshot(100);assert(snapshot.wakeCache==2&&snapshot.wakeWindow&&snapshot.wakeAttempts==1);
+  AdvancedState decoded;assert(readAdvancedSnapshot(advancedSnapshotPacket(snapshot,1),decoded)&&decoded.wakeAttempts==1&&decoded.wakeCache==2);
+  const auto wakeToken=w.token,wakeGeneration=w.generation;
+  r.observe(raw(101),101);assert(w.attempts==2&&w.kind==11);const auto regularToken=w.token,regularGeneration=w.generation;
+  r.executionResult(wakeToken,wakeGeneration,false,102);r.executionResult(regularToken,regularGeneration,true,102);
+  r.service(201);assert(w.kind==13&&w.attempts==3);
+  const auto periodicToken=w.token,periodicGeneration=w.generation;
+  r.observe(raw(202),202);assert(w.attempts==4&&w.kind==11);w.ack(202);
+  r.executionResult(periodicToken,periodicGeneration,true,202);
+  r.synchronizeExecution(true,false,203);r.service(204);assert(w.attempts==4);
+  assert(r.action(22,205)&&!r.advancedConfiguration()[A::ServiceRestoreWake]);
+
+  BusinessRuntime stable;assert(stable.configure(b,0));assert(stable.configureAdvanced(a,0));
+  stable.loadWakeCache(cache);Wire wire;wire.runtime=&stable;stable.bindExecution(Wire::submit,nullptr,&wire);
+  stable.execution(true,1);
+  auto changed=raw(298000);changed.data[1]^=0x80;
+  for(uint32_t at:{298000u,299000u,300000u}){
+    changed.timestampMs=at;stable.observe(changed,at);
+    assert(wire.kind==11);
+    if(at<300000)wire.ack(at);
+  }
+  assert(wire.attempts==3);
+  assert(!stable.wakeCacheReady(300050)); // immediate original response still pending
+  assert(stable.advancedSnapshot(300050).wakeCache==3);
+  wire.ack(300001);
+  assert(stable.wakeCacheReady(300050));
+  auto snapshotPending=advancedSnapshotPacket(stable.advancedSnapshot(300050),2);
+  assert(readAdvancedSnapshot(snapshotPending,decoded)&&decoded.wakeCache==3);
+  stable.wakeCachePersistenceAttempted(300050);stable.wakeCachePersistenceResult(true);
+  assert(stable.advancedSnapshot(300050).wakeCache==2&&!stable.wakeCacheReady(300100));
+  changed.timestampMs=300101;changed.data[1]^=0x01;stable.observe(changed,300101);
+  assert(wire.attempts==4&&wire.kind==11);wire.ack(300101);
+  assert(!stable.wakeCacheReady(300151)); // cooldown affects storage only, not immediate echo
+}
 static void logger(){
  ServiceRestoreLog log;assert(!log.allocated());assert(log.start(1));assert(!log.start(2));
  for(unsigned n=0;n<70;++n)log.observe(raw(100+n),100+n);
@@ -90,4 +236,4 @@ static void logger(){
  assert(r.serviceLogCommand(1,120002));r.invalidate(120003);assert(r.serviceLogPage(1,0,1,120003).payload[16]==0);
  SystemCommand command;for(unsigned op=15;op<=16;++op){assert(readSystemCommand(systemCommandPacket({uint8_t(op),op==15?2u:64u,9},1),command));assert(!readSystemCommand(systemCommandPacket({uint8_t(op),op==15?3u:65u,9},1),command));assert(!readSystemCommand(systemCommandPacket({uint8_t(op),0,0},1),command));}
 }
-int main(){modes();timing();runtime();logger();std::puts("Service restore modes, replay bounds, execution gates, legacy settings and leased capture passed");}
+int main(){modes();timing();runtime();wakeReplay();wakePersistence();wakeRuntime();logger();std::puts("Service restore modes, replay bounds, execution gates, legacy settings and leased capture passed");}

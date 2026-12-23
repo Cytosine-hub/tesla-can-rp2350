@@ -57,28 +57,30 @@ class FirmwareBundleTests(unittest.TestCase):
 const assert=require('node:assert/strict'),fs=require('node:fs');
 const document={hidden:false};const updateErrors={};const renderFirmwareVersions=()=>{};
 const setTimeout=(fn)=>{setImmediate(fn);};
-let events=[],state={},boot=8,fail='',trial=0;
+let events=[],state={},boot=8,fail='',trial=0,hold=false,resumeTicks=0,armedPair=false;
 const old=()=>({supported:true,c3_trial:false,c3_version:'0.4.3',c3_build_epoch:1,
  rp_version:'0.4.3',rp_build_epoch:2,rp_capabilities:7,rp_state:0,rp_error:0});
 const readJson=async(url,fields)=>{
  if(url==='/api/update'){
-  if(trial){trial--;return {...state,c3_trial:true};}return {...state};
+  if(trial){trial--;return {...state,c3_trial:true};}
+  if(state.resume_state===1&&resumeTicks++>=1){events.push('auto-resume');state.resume_state=2;hold=false;boot++;}
+  return {...state};
  }
  if(url==='/api/system/rp'){
-  if(fields&&fields.op===3){events.push('reboot');boot++;}
-  else if(fields){events.push('hold');if(fail==='hold')return {supported:true,hold:false};}
-  return {supported:true,hold:true,boot_id:boot};
+  if(fields&&fields.op===3){events.push('reboot');boot++;hold=false;}
+  else if(fields){events.push('hold');if(fail==='hold')return {supported:true,hold:false};hold=true;}
+  return {supported:true,hold,boot_id:boot};
  }
  if(url==='/api/research'){events.push('stop-record');return {supported:true,active:false};}
- if(url==='/api/update/arm'){events.push('arm-'+fields.target);return {ok:true};}
+ if(url==='/api/update/arm'){events.push('arm-'+fields.target);armedPair=fields.target===2&&fields.rp_build===456&&fields.c3_build===123;if(armedPair)assert(state.rp_build_epoch===456&&hold);return {ok:true};}
  throw Error(url);
 };
 const fetch=async(url,opts)=>{
  const file=opts.body.get('firmware');const h=new Uint8Array(await file.slice(0,64).arrayBuffer());
  const target=h[20];events.push('write-'+target);
  if(fail==='write-'+target)return {ok:false,json:async()=>({error:'test rejection'})};
- if(target===2){state.c3_version='0.4.4';state.c3_build_epoch=123;trial=1;}
- else{state.rp_version='0.4.4';state.rp_build_epoch=456;boot++;}
+ if(target===2){state.c3_version='0.4.4';state.c3_build_epoch=123;trial=1;if(armedPair){state.resume_state=1;resumeTicks=0;}}
+ else{state.rp_version='0.4.4';state.rp_build_epoch=456;boot++;hold=false;}
  return {ok:true,json:async()=>({ok:true})};
 };
 '''
@@ -97,7 +99,7 @@ const fetch=async(url,opts)=>{
  assert.equal((await readUpdatePlan(plan.parts[0].file,2)).parts.length,1);
  await assert.rejects(readUpdatePlan(plan.parts[0].file,1));
  const progress=[];state=old();await runFirmwareUpdate(plan,s=>progress.push(s));
- assert.deepEqual(events,['hold','stop-record','arm-2','write-2','hold','stop-record','arm-1','write-1']);
+ assert.deepEqual(events,['hold','stop-record','arm-1','write-1','hold','stop-record','arm-2','write-2','auto-resume']);
  assert(progress.at(-1).includes('双板更新完成'));
  events=[];await runFirmwareUpdate(plan,()=>{});assert.deepEqual(events,[]);
  state=old();state.c3_version='0.4.4';state.c3_build_epoch=123;events=[];
@@ -105,16 +107,24 @@ const fetch=async(url,opts)=>{
  assert.deepEqual(events,['hold','stop-record','arm-1','write-1']);
  state=old();state.rp_version='0.4.4';state.rp_build_epoch=456;events=[];
  await runFirmwareUpdate(plan,()=>{});
- assert.deepEqual(events,['hold','stop-record','arm-2','write-2','reboot']);
+ assert.deepEqual(events,['hold','stop-record','arm-2','write-2','auto-resume']);
  state=old();fail='hold';events=[];
  await assert.rejects(runFirmwareUpdate(plan,()=>{}),/停机确认/);assert.deepEqual(events,['hold']);
+ state=old();fail='write-1';events=[];
+ await assert.rejects(runFirmwareUpdate(plan,()=>{}),/test rejection/);assert(!events.includes('arm-2'));
  state=old();fail='write-2';events=[];
- await assert.rejects(runFirmwareUpdate(plan,()=>{}),/test rejection/);assert(!events.includes('arm-1'));
+ await assert.rejects(runFirmwareUpdate(plan,()=>{}),/test rejection/);
+ assert.equal(state.rp_build_epoch,456);assert(hold);
+ fail='';events=[];await runFirmwareUpdate(plan,()=>{});
+ assert.deepEqual(events,['hold','stop-record','arm-2','write-2','auto-resume']);assert(!hold);
+ // Recovery of an interrupted older upgrade when both images already match.
+ hold=true;state.resume_state=0;events=[];await runFirmwareUpdate(plan,()=>{});
+ assert.deepEqual(events,['reboot']);assert(!hold);
  state=old();state.rp_capabilities=0;fail='';events=[];
  await assert.rejects(runFirmwareUpdate(plan,()=>{}),/A\/B/);assert.deepEqual(events,[]);
  state=old();document.hidden=true;events=[];
  await assert.rejects(runFirmwareUpdate(plan,()=>{}),/前台/);assert.deepEqual(events,[]);
- console.log('Bundle validation, automatic hold, C3-first ordering, failure stop and resume passed');
+ console.log('Bundle validation, automatic hold, RP-first ordering, failure stop and autonomous resume passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 '''
             subprocess.run(['node', '-e', harness + '\nconst BUNDLE='+json.dumps(str(bundle))+';\n'+source+cases], check=True)

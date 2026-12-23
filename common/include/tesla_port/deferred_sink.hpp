@@ -20,6 +20,7 @@ class DeferredSink {
   void generation(uint32_t value){generation_=value;for(auto& s:slots_)s.active=false;if(barrier_)barrier_(owner_,value);}
   void enable(bool enabled){enabled_=enabled&&submit_;}
   bool enabled()const{return enabled_;}
+  bool busy(uint8_t kind)const{return kind<16&&slots_[kind].active;}
   void clearStatistics(){accepted_=rejected_=0;}
   uint32_t accepted()const{return accepted_;}uint32_t rejected()const{return rejected_;}
   template<class F> void send(uint8_t kind,const CanFrame& frame,uint32_t now,F callback){

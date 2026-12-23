@@ -106,7 +106,10 @@ bool command(const UpdateRequest& r,uint32_t boot,uint32_t now){if(r.op==0||r.op
 void service(uint32_t now){
 #ifdef PORT_ENABLE_OTA
   if(state==1&&uint32_t(now-lastAt)>10000)fail(8);
-  if(state==2&&rebootAt&&int32_t(now-rebootAt)>=0){rom_reboot(REBOOT2_FLAG_REBOOT_TYPE_FLASH_UPDATE,100,target,0);rebootAt=0;}
+  if(state==2&&rebootAt&&int32_t(now-rebootAt)>=0){rebootAt=0;
+    // Success never returns; a rejected ROM reboot must not leave the CAN core halted forever.
+    rom_reboot(REBOOT2_FLAG_REBOOT_TYPE_FLASH_UPDATE|REBOOT2_FLAG_NO_RETURN_ON_SUCCESS,100,target,0);
+    error=14;state=3;resume();}
 #else
   (void)now;
 #endif

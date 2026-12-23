@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include "esp_wifi.h"
+#include "esp_netif.h"
 #include "tesla_port/station_profiles.hpp"
 #include <ESPmDNS.h>
 #include "mdns_ipv4.hpp"
@@ -162,13 +163,13 @@ static bool transact(const Command& command){
   return exchangePacket(commandPacket(uint16_t(++sequence),command));
 }
 static bool transactBusiness(const BusinessSettings& next){
-  return exchangePacket(businessConfigurationPacket(next,uint16_t(++sequence)));
+  return exchangePacket(businessConfigurationPacket(next,uint16_t(++sequence)),PacketType::Result,1500);
 }
 static bool transactAdvanced(const AdvancedSettings& settings,bool restore=false){
   const auto seq=uint16_t(++sequence);
   return exchangePacket(restore?
       portRestorePacket(savedBusinessValid?savedBusiness:businessState.settings,settings,businessState.generation,seq):
-      advancedConfigurationPacket(settings,seq));
+      advancedConfigurationPacket(settings,seq),PacketType::Result,1500);
 }
 static void loadAdvanced(){Preferences p;uint8_t raw[kAdvancedSettingsSize+4]{};if(!p.begin("port-advanced",true))return;
   const bool read=p.getBytesLength("params")==sizeof(raw)&&p.getBytes("params",raw,sizeof(raw))==sizeof(raw);p.end();
@@ -328,10 +329,10 @@ template<size_t N> static void sendSchema(const uint8_t (&data)[N]){
 static String advancedJson(){String j;j.reserve(1536);j="{\"supported\":";j+=advancedSeen?"true":"false";j+=",\"linked\":";j+=(linked()&&advancedSeen&&uint32_t(millis()-advancedAt)<=kStaleMs)?"true":"false";j+=",\"settings\":{";
   for(unsigned n=0;n<unsigned(AdvancedField::Count);++n){if(n)j+=',';j+='"';j+=kAdvancedFields[n].key;j+="\":";j+=advancedState.settings.values[n];}
   j+="},\"generation\":"+String(advancedState.generation)+",\"snapshot_ms\":"+String(advancedState.at)+",\"counts\":[";
-  for(unsigned n=0;n<10;++n){if(n)j+=',';j+=String(advancedState.counts[n]);}return j+"],\"blinker_busy\":"+String(advancedState.blinkerBusy)+",\"input_active\":"+String(advancedState.inputActive)+",\"window_pending\":"+String(advancedState.windowPending)+",\"h_phase\":"+String(advancedState.hPhase)+",\"h_raw\":"+String(advancedState.hRaw)+'}';}
+  for(unsigned n=0;n<10;++n){if(n)j+=',';j+=String(advancedState.counts[n]);}return j+"],\"blinker_busy\":"+String(advancedState.blinkerBusy)+",\"input_active\":"+String(advancedState.inputActive)+",\"window_pending\":"+String(advancedState.windowPending)+",\"h_phase\":"+String(advancedState.hPhase)+",\"h_raw\":"+String(advancedState.hRaw)+",\"wake_cache\":"+String(advancedState.wakeCache)+",\"wake_window\":"+String(advancedState.wakeWindow)+",\"wake_attempts\":"+String(advancedState.wakeAttempts)+",\"wake_write_failed\":"+String(advancedState.wakeWriteFailed)+",\"strobe_state\":"+String(advancedState.strobeState)+",\"strobe_reason\":"+String(advancedState.strobeReason)+",\"strobe_accepted\":"+String(advancedState.strobeAccepted)+'}';}
 static bool localOrigin(){const String host=server.hostHeader();const bool address=host=="192.168.4.1"||(mdnsReady&&host==kLocalDomain)||(stationEnabled&&WiFi.status()==WL_CONNECTED&&host==WiFi.localIP().toString());return address&&(!server.hasHeader("Origin")||server.header("Origin")==String("http://")+host);}
 static bool transactAction(const BusinessAction& action){
-  return exchangePacket(businessActionPacket(action,uint16_t(++sequence)));
+  return exchangePacket(businessActionPacket(action,uint16_t(++sequence)),PacketType::Result,1500);
 }
 static bool transactResearch(const ResearchCommand& command){
   if(!exchangePacket(researchCommandPacket(command,uint16_t(++sequence)),PacketType::ResearchData))return false;
@@ -387,6 +388,7 @@ static String systemJson(){const auto* d=bridgeReply.data.payload;String j="{\"s
   j+=",\"vehicle_test_supported\":";j+=(d[2]&128)?"true":"false";
   j+=",\"can_tx\":[";for(unsigned n=40;n<43;++n){if(n>40)j+=',';j+=String(d[n]);}j+="],\"can_rx\":[";for(unsigned n=43;n<46;++n){if(n>43)j+=',';j+=String(d[n]);}return j+"],\"uart_tx\":"+String(d[46])+",\"uart_rx\":"+String(d[47])+",\"bench_pin\":"+String(d[48])+'}';
 }
+static void cancelPairResume(bool failed=false);
 static void systemHttp(bool mutation,bool journal=false,bool bootCapture=false,bool serviceLog=false){if(mutation&&!localOrigin()){server.send(403,"application/json","{\"error\":\"origin\"}");return;}
   SystemCommand c;bool ok=true;uint32_t op=0,arg=0;
   if(mutation){ok=(server.args()==1||server.args()==2)&&parseNumber(server.arg("op"),op)&&op<=15&&op!=0&&op!=4&&op!=10&&op!=13;
@@ -401,7 +403,7 @@ static void systemHttp(bool mutation,bool journal=false,bool bootCapture=false,b
   // A lagging RP must not monopolise HTTP for the full write timeout.
   // Only short, read-only system queries use this budget.
   if(!transactSystem(c,!mutation&&!journal?100:kSettingsAckMs)){server.send(504,"application/json","{\"error\":\"rp2350_timeout\"}");return;}
-  if(bridgeReply.code==ResultCode::StorageError){server.send(500,"application/json","{\"error\":\"settings_save_failed\"}");return;}if(bridgeReply.code!=ResultCode::Ok){server.send(409,"application/json","{\"error\":\"system_conditions_not_met\"}");return;}server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",systemJson());
+  if(bridgeReply.code==ResultCode::StorageError){server.send(500,"application/json","{\"error\":\"settings_save_failed\"}");return;}if(bridgeReply.code!=ResultCode::Ok){server.send(409,"application/json","{\"error\":\"system_conditions_not_met\"}");return;}if(mutation&&(op==1||op==2||op==3))cancelPairResume();server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",systemJson());
 }
 struct StationSettings {
   uint8_t enabled = 0;
@@ -547,7 +549,14 @@ static void managementRoutes(){
     server.send(202,"application/json","{\"ok\":true,\"queued\":true}");
   });
 }
+static bool managementDhcpReady();
 #include "ota_http.inc"
+static bool requirePairedFirmware(){
+  if(pairedFirmwareReady())return true;
+  const bool known=pairedVersionKnown&&pairedVersionBoot==latest.bootId;
+  server.send(known?409:503,"application/json",known?"{\"error\":\"rp_firmware_mismatch\"}":"{\"error\":\"rp_version_unavailable\"}");
+  return false;
+}
 static bool pollSnapshot(SnapshotPoll& poll,Operation op,bool background){
   return poll.due(millis(),background) && send({op,0,0},uint16_t(++sequence));
 }
@@ -565,23 +574,51 @@ static void requestSnapshot(SnapshotPoll& poll,Operation op,const bool& seen,con
     receive();delay(1);
   }
 }
-static bool networkMaintenanceActive(){return c3Trial || updateArmed || uploadStarted || resetToken || c3RestartAt;}
+static bool networkMaintenanceActive(){return c3Trial || updateArmed || uploadStarted || resetToken || c3RestartAt || pairResumeState==1;}
+static bool managementDhcpReady(){
+  auto* ap=esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
+  esp_netif_ip_info_t ip{};esp_netif_dhcp_status_t status=ESP_NETIF_DHCP_INIT;
+  const IPAddress address(192,168,4,1),mask(255,255,255,0);
+  return ap&&esp_netif_get_ip_info(ap,&ip)==ESP_OK&&ip.ip.addr==uint32_t(address)&&
+    ip.gw.addr==uint32_t(address)&&ip.netmask.addr==uint32_t(mask)&&
+    esp_netif_dhcps_get_status(ap,&status)==ESP_OK&&status==ESP_NETIF_DHCP_STARTED;
+}
 static bool startManagementHotspot() {
   const IPAddress address(192,168,4,1);
+  // Configure DHCP before publishing the user SSID. Avoid restarting an
+  // already configured DHCP server when the AP is re-enabled after STA loss.
+  static bool configured=false;
   if(WiFi.mode(stationEnabled ? WIFI_AP_STA : WIFI_AP) &&
-     WiFi.softAP(ssid.c_str(), apPassword.c_str()) &&
-     WiFi.softAPConfig(address, address, IPAddress(255,255,255,0))){
-    apReady=true;
+     ((configured&&managementDhcpReady())||WiFi.softAPConfig(address,address,IPAddress(255,255,255,0))) &&
+     WiFi.softAP(ssid.c_str(),apPassword.c_str()) && managementDhcpReady()){
+    configured=true;apReady=true;
     return true;
   }
+  configured=false;
   // Don't leave a partially configured AP available.
   WiFi.mode(stationEnabled ? WIFI_STA : WIFI_OFF);
   return false;
 }
 static void serviceManagementHotspot(uint32_t now) {
   static bool failed=false;
-  static uint32_t failedAt=0;
-  if(!networkReady || stationApplyPending || wifiScanning || networkMaintenanceActive())return;
+  static uint32_t failedAt=0,dhcpCheckedAt=0;
+  if(!networkReady||stationApplyPending||wifiScanning)return;
+  // During trial boot too, repair a stopped DHCP server. Do not reconfigure
+  // an active transfer or a healthy server with existing client leases.
+  if(apReady&&!uploadStarted&&!updateArmed&&!c3RestartAt&&uint32_t(now-dhcpCheckedAt)>=5000){
+    dhcpCheckedAt=now;
+    if(!managementDhcpReady()){
+      const IPAddress address(192,168,4,1);
+      WiFi.softAPConfig(address,address,IPAddress(255,255,255,0));
+    }
+  }
+  // If the first AP start during a new image trial failed, retry without
+  // waiting for the trial to complete (its confirmation requires DHCP).
+  if(c3Trial&&!apReady){
+    if(!failed||uint32_t(now-failedAt)>=5000){failed=!startManagementHotspot();if(failed)failedAt=now;}
+    return;
+  }
+  if(networkMaintenanceActive())return;
   // In Arduino ESP32 2.0.17 WL_CONNECTED follows GOT_IP. Check the actual
   // address once at handover so association alone cannot strand a client.
   const bool needHotspot=!stationOnline();
@@ -736,6 +773,7 @@ static void configureHttp() {
   server.on("/api/advanced",HTTP_POST,[]{
     if(!localOrigin()){server.send(403,"application/json","{\"error\":\"origin\"}");return;}
     AdvancedSettings settings;if(server.args()!=1||!readAdvancedHex(server.arg("settings"),settings)){server.send(400,"application/json","{\"error\":\"advanced_invalid\"}");return;}
+    if(linked()&&!requirePairedFirmware())return;
     if(!linked()||!advancedSeen||uint32_t(millis()-advancedAt)>kStaleMs){server.send(503,"application/json","{\"error\":\"advanced_offline\"}");return;}
     if(!transactAdvanced(settings)){server.send(504,"application/json","{\"error\":\"rp2350_timeout\"}");return;}
     if(bridgeReply.code==ResultCode::StorageError){server.send(500,"application/json","{\"applied\":true,\"error\":\"settings_save_failed\"}");return;}
@@ -745,6 +783,7 @@ static void configureHttp() {
   server.on("/api/action",HTTP_POST,[]{
     if(!localOrigin()){server.send(403,"application/json","{\"error\":\"origin\"}");return;}
     uint32_t action=0;if(server.args()!=1||!parseNumber(server.arg("action"),action)||action>=32||!(kBusinessActionMask&(1u<<action))){server.send(400,"application/json","{\"error\":\"invalid_action\"}");return;}
+    if(linked()&&action!=22&&action!=24&&!requirePairedFirmware())return;
     if(!linked()||!businessSeen||uint32_t(millis()-businessAt)>kStaleMs){server.send(503,"application/json","{\"error\":\"business_offline\"}");return;}
     BusinessAction a{latest.bootId,businessState.generation,bridgeBoot,0x80000000u,++webActionToken,0,0,1,uint8_t(action)};
     if(!transactAction(a)){server.send(504,"application/json","{\"error\":\"rp2350_timeout\"}");return;}
@@ -758,6 +797,7 @@ static void configureHttp() {
     server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",businessJson());});
   server.on("/api/business",HTTP_POST,[]{
     if(!localOrigin()){server.send(403,"application/json","{\"error\":\"origin\"}");return;}
+    if(linked()&&!requirePairedFirmware())return;
     if(!linked()||!businessSeen||uint32_t(millis()-businessAt)>kStaleMs){server.send(503,"application/json","{\"error\":\"business_offline\"}");return;}
     BusinessSettings next;if(server.args()!=1||!readBusinessHex(server.arg("settings"),next)){server.send(400,"application/json","{\"error\":\"invalid_business_settings\"}");return;}
     if(!transactBusiness(next)){server.send(504,"application/json","{\"error\":\"rp2350_timeout\"}");return;}
@@ -879,7 +919,7 @@ void loop() {
   if(uint32_t(now-lastNetworkCheck)>=100){
     lastNetworkCheck=now;
     if(stationEnabled||stationApplyPending||wifiScanning)serviceStationNetworks();
-    if(stationEnabled||!apReady)serviceManagementHotspot(now);
+    serviceManagementHotspot(now);
     dashboardPower.service(now,!apReady && stationOnline(),
         nav_worker::radioActive() || route_ble::needsRadio() || route_ble::pending() ||
         wifiScanning || stationApplyPending || networkMaintenanceActive());
@@ -893,7 +933,7 @@ void loop() {
   if(businessSeen&&advancedSeen&&!restoreConsidered){
     restoreConsidered=true;
     if((savedBusinessValid||savedAdvancedValid)&&businessState.settings[BusinessField::Vehicle]==0&&businessState.settings[BusinessField::PreviewMask]==0)
-      (void)transactAdvanced(savedAdvanced,true);
+      if(pairedFirmwareReady())(void)transactAdvanced(savedAdvanced,true);
   }
   if(resetToken){bool ok=false;if(nav_worker::completed(resetToken,ok)){resetToken=0;if(ok&&clearSettings(true))c3RestartAt=millis()+500;else maintenanceError="factory_reset_failed";}else if(uint32_t(millis()-resetStarted)>20000){resetToken=0;maintenanceError="ble_reset_timeout";}}
   if(c3RestartAt&&int32_t(millis()-c3RestartAt)>=0)ESP.restart();

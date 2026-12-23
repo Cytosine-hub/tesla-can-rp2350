@@ -11,6 +11,13 @@ constexpr uint32_t kSettingsOffset = 4088 * 1024;
 constexpr uint32_t kMagic = 0x31535054;  // TPS1
 constexpr size_t kBusinessOffset = 24;
 constexpr size_t kAdvancedOffset = kBusinessOffset + kBusinessSettingsSize;
+// Flash-only cache in the unused tail of the AdvancedSettings area. The
+// 128-byte UART contract retains zero reserved bytes.
+constexpr size_t kServiceCacheOffset=kAdvancedOffset+112;
+constexpr size_t kServiceCacheSize=12;
+constexpr uint8_t kServiceCacheMarker=0xa1;
+static_assert(kAdvancedUsedBytes<=112);
+static_assert(kServiceCacheOffset+kServiceCacheSize<=kAdvancedOffset+kAdvancedSettingsSize);
 constexpr size_t kCrcOffset = FLASH_PAGE_SIZE - 4;
 constexpr unsigned kPagesPerSector = FLASH_SECTOR_SIZE / FLASH_PAGE_SIZE;
 static_assert(kAdvancedOffset + kAdvancedSettingsSize <= kCrcOffset);
@@ -57,8 +64,16 @@ bool encode(const Settings& s, Page& page) {
   d[19] = 1;  // Model-linked observer version; older records migrate once.
   put16(d + 20, s.researchPre);
   put16(d + 22, s.researchPost);
-  return writeBusinessSettings(s.business, d + kBusinessOffset, kBusinessSettingsSize) &&
-      writeAdvancedSettings(s.advanced, d + kAdvancedOffset, kAdvancedSettingsSize);
+  if(!writeBusinessSettings(s.business,d+kBusinessOffset,kBusinessSettingsSize)||
+     !writeAdvancedSettings(s.advanced,d+kAdvancedOffset,kAdvancedSettingsSize))return false;
+  const auto config=s.business.configuration();
+  if(s.advanced[AdvancedField::ServiceRestoreWake]&&(config.preview&featureBit(Feature::ServiceSettings))&&
+     ServiceWakeReplay::supported(config)&&s.serviceCache.matches(config)){
+    auto* cache=d+kServiceCacheOffset;
+    cache[0]=kServiceCacheMarker;cache[1]=s.serviceCache.vehicle;cache[2]=s.serviceCache.turn;
+    std::memcpy(cache+3,s.serviceCache.buses,3);std::memcpy(cache+6,s.serviceCache.data,6);
+  }
+  return true;
 }
 
 bool decode(const Page& page, Settings& s) {
@@ -85,8 +100,21 @@ bool decode(const Page& page, Settings& s) {
   s.researchBus = d[18];
   s.researchPre = get16(d + 20);
   s.researchPost = get16(d + 22);
-  const bool valid=readBusinessSettings(d + kBusinessOffset,kBusinessSettingsSize,s.business) &&
-      readAdvancedSettings(d + kAdvancedOffset,kAdvancedSettingsSize,s.advanced);
+  const auto* cache=d+kServiceCacheOffset;
+  if(cache[0]!=0&&cache[0]!=kServiceCacheMarker)return false;
+  if(!cache[0])for(size_t n=1;n<kServiceCacheSize;++n)if(cache[n])return false;
+  uint8_t advanced[kAdvancedSettingsSize];std::memcpy(advanced,d+kAdvancedOffset,sizeof advanced);
+  std::memset(advanced+kServiceCacheOffset-kAdvancedOffset,0,kServiceCacheSize);
+  const bool valid=readBusinessSettings(d+kBusinessOffset,kBusinessSettingsSize,s.business)&&
+      readAdvancedSettings(advanced,sizeof advanced,s.advanced);
+  s.serviceCache={};
+  const auto config=s.business.configuration();
+  if(valid&&cache[0]==kServiceCacheMarker&&s.advanced[AdvancedField::ServiceRestoreWake]&&
+     (config.preview&featureBit(Feature::ServiceSettings))&&ServiceWakeReplay::supported(config)){
+    ServiceRestoreCache candidate;candidate.valid=true;candidate.vehicle=cache[1];candidate.turn=cache[2];
+    std::memcpy(candidate.buses,cache+3,3);std::memcpy(candidate.data,cache+6,6);
+    if(candidate.matches(config))s.serviceCache=candidate;
+  }
   if(valid && d[19]==0 && s.businessConfigured) s.profile=Profile::Automatic;
   return valid;
 }

@@ -144,6 +144,7 @@ class Simulator:
                 can_tx=[2,4,6],can_rx=[3,5,7],uart_tx=8,uart_rx=9,bench_pin=22)
     def research(self,**fields):return 409,dict(supported=False,error="simulation_has_no_recorder")
     def action(self,action):
+        if action==24:return 200,dict(ok=True,preview_only=True)
         if action!=22:return 409,dict(error='simulation_has_no_vehicle_inputs')
         with self.lock:
             self.business_state['settings']['preview_mask']=0
@@ -478,7 +479,7 @@ def create_server(backend, port=8080, navigation=None):
                         values=json.loads(body,object_pairs_hook=unique_fields)
                     if not isinstance(values,dict) or any(type(v) is not int for v in values.values()):raise ValueError()
                     if self.path=='/api/action':
-                        if set(values)!={'action'} or not 1<=values['action']<=22:raise ValueError()
+                        if set(values)!={'action'} or not 1<=values['action']<=24:raise ValueError()
                         return self.respond(*backend.action(values['action']))
                     if self.path=='/api/system/rp':
                         if not {'op'}<=set(values)<= {'op','argument'} or values['op'] not in (1,2,3,5,6,7,8,9,11,12,14,15):raise ValueError()

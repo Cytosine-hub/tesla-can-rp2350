@@ -4,6 +4,7 @@
 #include "tesla_port/advanced_settings.hpp"
 #include "tesla_port/business_settings.hpp"
 #include "tesla_port/model.hpp"
+#include "tesla_port/service_wake.hpp"
 
 namespace console {
 using namespace tesla_port;
@@ -24,6 +25,7 @@ struct Settings {
   CanSettings can;
   BusinessSettings business;
   AdvancedSettings advanced;
+  ServiceRestoreCache serviceCache;
   Profile profile = Profile::Automatic;
   bool capture = false, journal = false, logger = false, research = false;
   bool businessConfigured = false;  // Also prevents replay of legacy C3 settings.

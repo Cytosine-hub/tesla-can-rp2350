@@ -417,6 +417,14 @@
       "min": 0,
       "max": 1,
       "width": 1
+    },
+    {
+      "key": "service_restore_wake",
+      "label": "跨断电缓存与唤醒免重启补发",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "width": 1
     }
   ]
 }

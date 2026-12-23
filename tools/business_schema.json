@@ -457,6 +457,30 @@
       "default": 0,
       "min": 0,
       "max": 2
+    },
+    {
+      "key": "lighting_strobe",
+      "label": "远光爆闪",
+      "width": 1,
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "key": "lighting_strobe_gesture",
+      "label": "三次远光操作手势",
+      "width": 1,
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "key": "lighting_strobe_duration",
+      "label": "远光爆闪时长",
+      "width": 1,
+      "default": 0,
+      "min": 0,
+      "max": 2
     }
   ]
 }

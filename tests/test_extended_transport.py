@@ -100,6 +100,8 @@ class ExtendedTests(unittest.TestCase):
             self.assertEqual(request('/api/system/rp','op=14&argument=1')[1]['received'],dict(op=14,argument=1,boot=23500001))
             self.assertEqual(request('/api/research','op=1&mode=5&bus=0&pre=2000&post=5000')[1]['received']['mode'],5)
             self.assertEqual(request('/api/action','action=22')[1]['action'],22)
+            for action in (23,24):self.assertEqual(request('/api/action',f'action={action}')[1]['action'],action)
+            self.assertEqual(request('/api/action','action=25')[0],400)
             self.assertEqual(request('/api/telemetry?page=1')[1]['page'],1)
             for path,body in [('/api/action','action=1&action=2'),('/api/system/rp','op=11&data=1'),('/api/research','op=1&raw=ff'),('/api/telemetry?page=1&page=0',None)]:self.assertEqual(request(path,body)[0],400)
             self.assertEqual(request('/api/system/rp','op=1',origin='https://example.com')[0],403)

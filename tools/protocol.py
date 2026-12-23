@@ -81,7 +81,7 @@ def command(sequence: int, op: int, bus=0, argument=0) -> Packet:
              op == 6 and bus == 0 and argument in (0, 1, 2, 3, 4) or
              op in (7, 8, 10, 11) and bus == 0 and argument == 0 or
              op==13 and bus==0 and argument in (0,1) or
-             op==12 and bus==0 and 1<=argument<=22 or
+             op==12 and bus==0 and 1<=argument<=24 or
              op == 9 and bus == 0 and valid_feature_argument(argument))
     if not valid:
         raise ValueError("invalid command")

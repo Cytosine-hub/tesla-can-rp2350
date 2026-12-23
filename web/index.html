@@ -749,7 +749,7 @@ function render(s){
  setText('capture',s.capture?'停止采样':'开启采样');renderOverview(s);controls();
 }
 const reasons=['已确认','参数无效','需要连接实体台架跳线','主控忙，请重试','静默测试开启，或当前端口不允许该发送操作','测试帧限流，请稍后再试','CAN发送队列已满','设置已应用，保存失败。请重试。'];
-function apiError(error){return error==='settings_save_failed'?reasons[7]:error==='change_hotspot_password_first'?'请先修改 C3 初始热点密码，再连接 Wi-Fi。':error;}
+function apiError(error){if(error==='rp_firmware_mismatch')return 'C3 与 RP2350 固件版本不一致，请使用同一双板包继续升级。';if(error==='rp_build_not_confirmed')return '主控固件构建版本或停机状态未确认，C3 更新已停止。';if(error==='rp_version_unavailable')return '未确认主控固件版本，请检查主控连接后重试。';if(error==='rp2350_timeout')return '主控回执超时，请检查主控连接和当前版本。';return error==='settings_save_failed'?reasons[7]:error==='change_hotspot_password_first'?'请先修改 C3 初始热点密码，再连接 Wi-Fi。':error;}
 async function command(op,bus,argument){
  if(busy||maintenanceBusy||firmwareTransfer||!fresh)return;busy=true;controls();$('message').textContent='等待主控确认…';
  try{
@@ -921,13 +921,13 @@ async function applyBusiness(off=false){
  if(off){await manualAction(22);businessDirty=false;advancedDirty=false;return;}
  if(busy||!fresh||!businessFresh)return;let settings;try{settings=packBusiness(off);}catch(e){$('message').textContent=e.message;return;}
  busy=true;controls();$('message').textContent='等待主控确认业务配置…';
- try{const r=await fetch('/api/business',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({settings}),signal:AbortSignal.timeout(2500)});const result=await r.json();if(result.applied)businessDirty=false;if(!r.ok||!result.ok)throw Error(apiError(result.error)||'主控拒绝配置，请核对车型、方法和参数。');businessDirty=false;$('message').textContent=off?'主控已关闭全部功能。':(result.saved?'设置已保存，重启后恢复。':'本次设置已应用。');}
+ try{const r=await fetch('/api/business',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({settings}),signal:AbortSignal.timeout(4500)});const result=await r.json();if(result.applied)businessDirty=false;if(!r.ok||!result.ok)throw Error(apiError(result.error)||'主控拒绝配置，请核对车型、方法和参数。');businessDirty=false;$('message').textContent=off?'主控已关闭全部功能。':(result.saved?'设置已保存，重启后恢复。':'本次设置已应用。');}
  catch(e){$('message').textContent=e.message;}finally{busy=false;await poll();controls();}
 }
 $('business-apply').addEventListener('click',()=>applyBusiness());$('business-off').addEventListener('click',()=>applyBusiness(true));
 let advancedSchemaLoading=false;
 let advancedSchema=null,advancedCurrent=null,advancedFresh=false,advancedDirty=false,researchState=null,researchFresh=false,researchBusy=false;
-const advancedFlags=['manual_blinker','door_cancel','window','summon_heartbeat','input_enabled','torque_right_scroll','right_periodic','service_restore_burst'];
+const advancedFlags=['manual_blinker','door_cancel','window','summon_heartbeat','input_enabled','torque_right_scroll','right_periodic','service_restore_burst','service_restore_wake'];
 function advancedControls(){document.querySelectorAll('[data-advanced]').forEach(e=>e.disabled=busy||firmwareTransfer||!fresh||!advancedFresh);}
 function researchControls(){document.querySelectorAll('[data-research]').forEach(e=>e.disabled=busy||firmwareTransfer||researchBusy||!fresh||!researchFresh);if(!researchFresh||firmwareTransfer)return;$('research-download').disabled=researchBusy||researchState.active||!researchState.stored;$('research-mark').disabled=researchBusy||!researchState.active;$('research-stop').disabled=researchBusy||!researchState.active;}
 async function loadAdvancedSchema(){if(document.hidden||advancedSchema||advancedSchemaLoading)return;advancedSchemaLoading=true;try{const r=await fetch('/api/advanced/schema');if(!r.ok)return;const schema=await r.json();if(schema.schema!==1||schema.size!==128)return;advancedSchema=schema;
@@ -935,8 +935,8 @@ async function loadAdvancedSchema(){if(document.hidden||advancedSchema||advanced
  for(const [action,name] of [[11,'左转向灯'],[12,'右转向灯'],[15,'AP向右变道（拨杆）'],[16,'AP向左变道（拨杆）'],[18,'窗口实验']]){const b=document.createElement('button');b.textContent=name;b.dataset.advanced='';b.addEventListener('click',()=>manualAction(action));$('manual-actions').append(b);}if(advancedCurrent)renderAdvanced(advancedCurrent);advancedControls();}catch(e){advancedFresh=false;advancedControls();}finally{advancedSchemaLoading=false;}}
 function renderAdvanced(s){advancedCurrent=s;advancedFresh=!!s.supported&&!!s.linked;if(!advancedFresh){$('advanced-state').textContent='当前主控不支持扩展协议或状态过期。';advancedControls();renderDetailPages();return;}if(advancedSchema&&!busy&&!advancedDirty)for(const f of advancedSchema.fields){const input=$('advanced-'+f.key);if(input)input.value=s.settings[f.key];}$('advanced-state').textContent='打灯帧 '+s.counts[0]+' · 滚轮帧 '+s.counts[1]+' · 窗口帧 '+s.counts[3]+' · H阶段 '+s.h_phase+' / raw '+s.h_raw;advancedControls();renderDetailPages();}
 async function applyAdvanced(off=false){if(busy||!advancedFresh||!advancedSchema)return;const values={};let settings;try{const raw=new Uint8Array(128);raw[0]=1;for(const f of advancedSchema.fields){const input=$('advanced-'+f.key);const value=off?(advancedFlags.includes(f.key)?0:advancedCurrent.settings[f.key]):input?Number(input.value):advancedCurrent.settings[f.key];if((!off&&input&&!input.value)||!Number.isInteger(value)||value<f.min||value>f.max)throw Error('请检查 '+f.label);values[f.key]=value;for(let n=0;n<f.width;n++)raw[f.offset+n]=Math.floor(value/(256**n))%256;}settings=Array.from(raw,b=>b.toString(16).padStart(2,'0')).join('');}catch(e){$('advanced-message').textContent=e.message;return;}
- busy=true;controls();try{const r=await fetch('/api/advanced',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({settings}),signal:AbortSignal.timeout(2500)});const v=await r.json();if(v.applied)advancedDirty=false;if(!r.ok||!v.ok)throw Error(apiError(v.error)||'扩展配置拒绝，请检查配对上下限。');advancedDirty=false;$('advanced-message').textContent=v.saved?'扩展设置已保存，重启后恢复。':'本次设置已应用。';}catch(e){$('advanced-message').textContent=e.message;}finally{busy=false;await poll();controls();}}
-async function manualAction(action){if(busy||maintenanceBusy||firmwareTransfer||!fresh)return;busy=true;controls();try{const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({action}),signal:AbortSignal.timeout(2500)});const v=await r.json();if(!r.ok||!v.ok)throw Error(v.error||'动作条件未满足');if(action===22){businessDirty=advancedDirty=false;}$('message').textContent=action===22?'主控已关闭全部业务功能。':'主控已受理动作。发送成功计入对应总线的 TX。';}catch(e){$('message').textContent=e.message;}finally{busy=false;await poll();controls();}}
+ busy=true;controls();try{const r=await fetch('/api/advanced',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({settings}),signal:AbortSignal.timeout(4500)});const v=await r.json();if(v.applied)advancedDirty=false;if(!r.ok||!v.ok)throw Error(apiError(v.error)||'扩展配置拒绝，请检查配对上下限。');advancedDirty=false;$('advanced-message').textContent=v.saved?'扩展设置已保存，重启后恢复。':'本次设置已应用。';}catch(e){$('advanced-message').textContent=e.message;}finally{busy=false;await poll();controls();}}
+async function manualAction(action){if(busy||maintenanceBusy||firmwareTransfer||!fresh)return;busy=true;controls();try{const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({action}),signal:AbortSignal.timeout(4500)});const v=await r.json();if(!r.ok||!v.ok)throw Error(apiError(v.error)||'动作条件未满足');if(action===22){businessDirty=advancedDirty=false;}$('message').textContent=action===22?'主控已关闭全部业务功能。':'主控已受理动作。发送成功计入对应总线的 TX。';}catch(e){$('message').textContent=e.message;}finally{busy=false;await poll();controls();}}
 let researchOptionsBoot;
 function renderResearch(s){if(s.supported&&researchOptionsBoot!==current?.boot_id){researchOptionsBoot=current?.boot_id;$('research-mode').value=s.mode;$('research-bus').value=s.auto_bus;}researchState=s;researchFresh=!!s.supported;if(!researchFresh){$('research-state').textContent='当前管理端或主控不提供研究记录。';researchControls();return;}$('research-state').textContent=(s.active?(s.collecting?'事件记录中':'PRE记录中'):'已停止')+' · 会话 '+s.session+' · 保存 '+s.stored+'/'+s.archive_capacity+' · 归档丢弃 '+s.archive_dropped+' · PRE覆盖 '+s.pre_overwritten+' · 片段 '+s.segments+(s.full?' · 容量已满':'')+(s.allocation_failed?' · 内存分配失败':'');researchControls();}
 async function researchCommand(op){if(researchBusy||!researchFresh||!fresh)return;const fields={op};if(op===1)Object.assign(fields,{mode:Number($('research-mode').value),bus:Number($('research-bus').value),pre:2000,post:5000});if(op===4)Object.assign(fields,{session:researchState.session,label:Number($('research-label').value)});researchBusy=true;researchControls();try{const r=await fetch('/api/research',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(fields),signal:AbortSignal.timeout(2500)});const v=await r.json();if(!r.ok)throw Error(apiError(v.error));renderResearch(v);$('research-message').textContent='主控已确认记录操作。';}catch(e){$('research-message').textContent=e.message;}finally{researchBusy=false;researchControls();}}
@@ -1195,7 +1195,7 @@ async function pollStatus() {
 function screenRequests(screen) {
  const paths=[];
  if(screen==='can' || screen==='settings' || screen==='vehicle-config' || screen==='functions' || screen.startsWith('feature-'))paths.push('/api/business');
- if(screen==='functions' || detailDefinitions.some(page=>'feature-'+page.id===screen && page.sections.some(section=>section.rows.some(row=>row.domain==='advanced' || row.items?.some(field=>field.domain==='advanced')))))paths.push('/api/advanced');
+ if(screen==='functions' || screen==='feature-lights' || detailDefinitions.some(page=>'feature-'+page.id===screen && page.sections.some(section=>section.rows.some(row=>row.domain==='advanced' || row.items?.some(field=>field.domain==='advanced')))))paths.push('/api/advanced');
  if(screen==='capture')paths.push('/api/research');
  if(screen==='can'||screen==='devices'||screen==='maintenance'||screen==='vehicle-config'||screen==='functions'||screen.startsWith('feature-'))paths.push('/api/system/rp');
  return paths;
@@ -1773,12 +1773,23 @@ function updateControls() {
   info = '主控离线，等待恢复连接。'; tone = 'bad';
  } else if (supported && !targetReady) {
   tone = 'warn';
-  if (otaState.rp_error === 13) info = '无法确认 RP2350 启动分区，已停用主控更新和回滚。请在台架上核对分区表和当前固件。';
+  if (otaState.rp_error === 14) info = 'RP2350 重启请求失败，请重新选择固件包升级。';
+  else if (otaState.rp_error === 13) info = '无法确认 RP2350 启动分区，已停用主控更新和回滚。请在台架上核对分区表和当前固件。';
   else if (otaState.rp_error === 1) info = 'RP2350 试运行确认失败，已停用主控更新和回滚。';
   else if (otaState.rp_error == null) info = '未读到 RP2350 更新状态，请重新读取。';
   else info = 'RP2350 尚未安装 A/B 版。请选择 C3，或先通过 USB 安装 RP2350 A/B 版。';
  } else if (supported && !c3Ready) {
   info = 'C3 正在试运行，请稍后重新读取更新能力。'; tone = 'warn';
+ } else if (supported && otaState.resume_state===1) {
+  info='双板已写入，正在自动恢复主控运行模式。';tone='warn';
+ } else if (supported && otaState.resume_state===2 && standby && !held && otaState.rp_version===otaState.c3_version) {
+  info='双板版本已确认，主控已恢复保存的运行模式。';tone='good';
+ } else if (supported && otaState.resume_state===3) {
+  info='自动恢复未确认。请核对版本和主控状态，重新选择同一包继续。';tone='warn';
+ } else if (supported && otaState.rp_error===14) {
+  info='RP2350 重启请求失败，请重新选择固件包升级。';tone='warn';
+ } else if (supported && otaState.rp_version && otaState.c3_version && otaState.rp_version!==otaState.c3_version) {
+  info='双板版本不一致，请选择同一双板包继续升级。';tone='warn';
  } else if (supported && held) {
   info = 'CAN 已停机。选择固件包后点「开始更新」。'; tone = 'good';
  } else if (supported) {
@@ -1923,8 +1934,10 @@ async function readUpdatePlan(file,target) {
  }
  return {parts,version,bundle:true};
 }
-async function uploadFirmwarePart(part) {
- await readJson('/api/update/arm',{target:part.target,epoch:Math.floor(Date.now()/1000)});
+async function uploadFirmwarePart(part,pair=null) {
+ const arm={target:part.target,epoch:Math.floor(Date.now()/1000)};
+ if(pair)Object.assign(arm,{rp_build:pair.rpBuild,c3_build:part.build});
+ await readJson('/api/update/arm',arm,5000);
  const body=new FormData();body.append('firmware',part.file,'firmware.tpfw');
  const response=await fetch('/api/update',{method:'POST',body,signal:AbortSignal.timeout(180000)});
  const result=await response.json();
@@ -1932,7 +1945,7 @@ async function uploadFirmwarePart(part) {
    let detail = updateErrors[result.error] || result.error || '上传失败。';
    if (Number.isInteger(result.received_bytes)) detail += ` 已接收 ${result.received_bytes} / ${result.expected_bytes} 字节。`;
    if (Number.isInteger(result.rp_error) && result.rp_error >= 0) {
-    const reasons = {1:'试运行确认失败',9:'ROM 选择更新分区失败',10:'目标分区与当前分区冲突或容量不符',11:'启动标识、停机状态或 OTA 能力不符',12:'已有更新会话或包头无效',13:'无法确认启动分区'};
+    const reasons = {1:'试运行确认失败',9:'ROM 选择更新分区失败',10:'目标分区与当前分区冲突或容量不符',11:'启动标识、停机状态或 OTA 能力不符',12:'已有更新会话或包头无效',13:'无法确认启动分区',14:'ROM 重启请求失败'};
     detail += ` RP 错误码 ${result.rp_error}${reasons[result.rp_error] ? '（'+reasons[result.rp_error]+'）' : ''}。`;
    }
    if (Number.isInteger(result.rp_result) && result.rp_result >= 0) detail += ` 回执码 ${result.rp_result}。`;
@@ -1956,7 +1969,7 @@ async function waitFirmwareRestart(part,version,previousBoot) {
  const end=Date.now()+120000;
  while(Date.now()<end){
   await new Promise(resolve=>setTimeout(resolve,2000));
-  if(document.hidden)throw Error('页面进入后台，已暂停后续升级。返回前台后重新选择同一包可继续。');
+  if(document.hidden)throw Error(part.target===2?'C3 已写入，设备将继续自动恢复。重新连接后请确认两板状态。':'页面进入后台，已暂停后续升级。返回前台后重新选择同一包可继续。');
   try{
    const state=await readJson('/api/update',null,5000);
    if(!firmwareMatches(state,part,version))continue;
@@ -1967,40 +1980,57 @@ async function waitFirmwareRestart(part,version,previousBoot) {
    return state;
   }catch(error){if(Date.now()>=end)throw error;}
  }
- throw Error('未确认新固件启动成功，后续升级已停止。请核对两板版本后重新选择同一包继续。');
+ throw Error(part.target===2?'暂未确认 C3 重启及最终恢复状态。重新连接后请核对两板版本。':'未确认主控新固件启动，C3 更新已暂停。请核对版本后重新选择同一包继续。');
+}
+async function confirmPairRunning(plan,progress) {
+ const end=Date.now()+120000;let requestedBoot=null;
+ while(Date.now()<end){
+  if(document.hidden)throw Error('页面进入后台。若两板已写入，设备将继续自动恢复；重新连接后可确认运行状态。');
+  try{
+   const state=await readJson('/api/update',null,5000);
+   if(plan.parts.every(part=>firmwareMatches(state,part,plan.version))){
+    if(state.resume_state===1){progress('两板版本已确认，等待主控自动恢复正常运行…');}
+    else{
+     const rp=await readJson('/api/system/rp',null,5000);
+     if(rp.supported&&!rp.hold&&(requestedBoot===null||rp.boot_id!==requestedBoot)){
+      renderFirmwareVersions(state);
+      progress('双板更新完成，已确认 C3 和 RP2350 运行 v'+plan.version+'，主控已恢复保存的运行模式。');return;
+     }
+     // Also recover an interrupted or older upgrade whose board-side resume
+     // plan was not available. Never race the active board-side resume task.
+     if(rp.supported&&rp.hold&&requestedBoot===null){
+      progress('正在重启主控恢复保存的运行模式…');
+      await readJson('/api/system/rp',{op:3,argument:0},5000);requestedBoot=rp.boot_id;
+     }
+    }
+   }
+  }catch(error){if(Date.now()>=end)throw error;}
+  await new Promise(resolve=>setTimeout(resolve,2000));
+ }
+ throw Error('未确认两板版本和主控恢复状态。请重新连接并选择同一包继续。');
 }
 async function runFirmwareUpdate(plan,progress) {
  let state=await readJson('/api/update');
- let heldBoot=null;
  if(!state.supported||state.c3_trial)throw Error('请等待 C3 完成试运行后再更新。');
  if(plan.bundle && !(state.rp_capabilities>0))throw Error('双板更新需要 RP2350 已安装 A/B 版，请先通过 USB 安装。');
- if(plan.bundle&&plan.parts.every(part=>firmwareMatches(state,part,plan.version))){
-  progress('两块设备已是此包的版本，无需重复更新。');return;
- }
- for(const part of plan.parts){
+ const rpPart=plan.parts.find(part=>part.target===1);
+ // The container retains its existing wire order for compatibility. Execute
+ // the RP image first, so Wi-Fi never needs to reboot between image uploads.
+ const parts=plan.bundle?[rpPart,plan.parts.find(part=>part.target===2)]:plan.parts;
+ for(const part of parts){
   const board=part.target===2?'C3':'RP2350';
   if(plan.bundle&&firmwareMatches(state,part,plan.version)){progress(board+' 已是此包版本，继续下一步。');continue;}
   if(document.hidden)throw Error('请保持升级页面在前台，再重新选择同一包继续。');
   progress('正在停止服务和记录，等待主控确认…');
   const held=await prepareFirmwareUpdate();
-  heldBoot=held.boot_id;
   progress('正在更新 '+board+'，请保持供电和网络连接。');
-  await uploadFirmwarePart(part);
+  await uploadFirmwarePart(part,plan.bundle&&part.target===2?{rpBuild:rpPart.build}:null);
   if(!plan.bundle){progress('校验完成，目标板即将重启。恢复连接后请重新读取更新能力。');return;}
-  progress(board+' 已校验，正在等待重启和试运行确认…');
+  progress(board+' 已校验，正在等待重启和试运行确认…'+(part.target===2?' 此时设备会独立恢复主控。':''));
   state=await waitFirmwareRestart(part,plan.version,held.boot_id);
-  if(part.target===1)heldBoot=null;
   renderFirmwareVersions(state);
  }
- // If only C3 needed updating, the matching RP image was skipped but the
- // main controller is still held. Reboot it to restore its saved run mode.
- if(heldBoot!==null){
-  progress('主控固件已是此包版本，正在重启主控恢复服务…');
-  await readJson('/api/system/rp',{op:3,argument:0});
-  state=await waitFirmwareRestart(plan.parts.find(part=>part.target===1),plan.version,heldBoot);
-  renderFirmwareVersions(state);
- }
- progress('双板更新完成，已确认 C3 和 RP2350 运行 v'+plan.version+'。');
+ await confirmPairRunning(plan,progress);
 }
 $('update-upload').onclick = async () => {
  if($('update-upload').disabled)return;
@@ -2010,12 +2040,12 @@ $('update-upload').onclick = async () => {
  try{
   output.textContent='正在检查固件包…';
   const plan=await readUpdatePlan(file,target);
-  if(!confirm('更新会自动停止 CAN、车辆功能和记录，并重启'+(plan.bundle?' C3 和 RP2350':'目标设备')+'。未导出的记录可能被释放。请保持停车、稳定供电和网络连接，升级期间不要关闭或刷新本页。是否继续？')){
+  if(!confirm('更新会自动停止 CAN、车辆功能和记录，并重启'+(plan.bundle?' RP2350 和 C3':'目标设备')+'。未导出的记录可能被释放。请保持停车、稳定供电和网络连接，升级期间不要关闭或刷新本页。是否继续？')){
    output.textContent='已取消更新。';return;
   }
   await runFirmwareUpdate(plan,text=>{stage=text;output.textContent=text;});
   $('update-file').value='';
- }catch(error){output.textContent=(stage?stage+' 更新已停止。':'')+(updateErrors[error.message]||error.message)+(stage?' 请核对两板版本和主控停机状态。':'');}
+ }catch(error){output.textContent=(stage?stage+' 未确认完成。':'')+(updateErrors[error.message]||error.message)+(stage?' 请核对两板版本和主控停机状态。':'');}
  finally{firmwareTransfer=false;controls();void refreshOta();}
 };
 
@@ -2100,8 +2130,12 @@ const detailDefinitions = [
   id:'lights', title:'灯光功能', description:'远光灯和灯光设置。',
   sections:[card(switches(15,'灯光功能','启用本页灯光策略'),
    toggle('lighting_beam','AP 强制远光','拨杆车型适用',{profile:'stalk'}),
+   toggle('lighting_strobe','远光爆闪','无拨杆车型需先按一次原车远光键'),
+   choice('lighting_strobe_duration','爆闪时长','手势与网页测试共用，默认 2.8 秒',[[0,'2.8 秒'],[1,'5 秒'],[2,'10 秒']]),
+   toggle('lighting_strobe_gesture','三次远光操作触发','3 秒内连续拉拨杆或按方向盘远光键三次',{when:'lighting_strobe'}),
+   actions('爆闪测试',[[23,'开始一次'],[24,'立即停止']]),
    choice('lighting_brake','动态刹车灯','选择原车制动踏板触发条件',[[0,'关闭'],[1,'轻踩'],[2,'深踩']])),
-   card(stats('灯光状态',['模块状态','reason:15'],['业务决策','count:15']))]
+   card(stats('灯光状态',['模块状态','reason:15'],['业务决策','count:15'],['爆闪状态','advanced:strobe_state',v=>['关闭','等待原车输入','就绪','等待第三次释放','正在爆闪'][v]||'—'],['结束原因','advanced:strobe_reason',v=>['—','达到设定时长','手动停止','原车模板过期','控制冲突','连续发送失败','原车其他输入','配置或总线变化'][v]||'—'],['爆闪已受理帧','advanced:strobe_accepted']))]
  },
  {
   id:'preheat', title:'电池预热', description:'查看电池温度并配置预热的自动关闭温度。',
@@ -2179,10 +2213,15 @@ const detailDefinitions = [
   id:'service', title:'服务模式', description:'向主控提交服务模式请求，或配置服务恢复策略。',
   sections:[card(actions('服务模式',[[17,'进入服务模式']]),
    switches(19,'服务恢复','按车型和主控条件处理'),
-   choice('service_restore_mode','恢复模式','前一个值为能力字段，后一个值为基础配置',[[0,'3 / 3（默认）'],[1,'2 / 2'],[2,'能力 3 · 保留基础配置'],[3,'能力 2 · 保留基础配置']],{domain:'advanced'}),
+   choice('service_restore_mode','恢复模式','前一个值为能力字段，后一个值为基础配置',[[0,'完全自动驾驶（FSD）· 能力与基础配置'],[1,'增强版辅助驾驶（EAP）· 能力与基础配置'],[2,'完全自动驾驶（FSD）· 保留原车基础配置'],[3,'增强版辅助驾驶（EAP）· 保留原车基础配置']],{domain:'advanced'}),
    toggle('service_restore_burst','每 100 毫秒补发','默认关闭。须同时开启服务恢复；原车报文中断超过 2.5 秒后停止。',{domain:'advanced'}),
+   toggle('service_restore_wake','唤醒补发免重启','缓存原车配置；内容稳定变化后最多每 5 分钟更新一次 Flash。车辆唤醒后最多补发 60 秒，支持标准 Model 3/Y 底盘总线，默认关闭。',{domain:'advanced'}),
    {kind:'service-log'},
-   stats('', ['模块状态','reason:19'],['业务决策','count:19']))]
+   stats('', ['模块状态','reason:19'],['业务决策','count:19'],
+    ['Flash 缓存','advanced:wake_cache',v=>['等待原车报文','已取得 · 待保存','已保存','内容变化 · 待更新'][v]||'—'],
+    ['唤醒窗口','advanced:wake_window',v=>v?'已开启':'已关闭'],
+    ['窗口补发次数','advanced:wake_attempts'],
+    ['缓存写入','advanced:wake_write_failed',v=>v?'写入失败':'无写入错误']))]
  }
 ];
 
@@ -2589,6 +2628,7 @@ function renderDetailPages() {
   if (fresh && key === 'noa') value = ['INACTIVE','STABILIZING','READY','EXIT_WAIT'][current?.noa_phase] || '—';
   if (fresh && businessFresh && type === 'reason') value = businessReasonNames[businessCurrent.reasons[index]] || '—';
   if (fresh && businessFresh && type === 'count') value = businessCurrent.counts[index] ?? '—';
+  if (fresh && advancedFresh && type === 'advanced' && advancedCurrent[index] !== undefined) value = format ? format(advancedCurrent[index]) : advancedCurrent[index];
   const sample = detailTelemetry.get(key);
   if (fresh && sample && sample.generation === businessCurrent?.generation && performance.now()-sample.readAt + sample.age_ms <= 2000) {
    value = format ? format(sample.value) : sample.value;

@@ -13,15 +13,16 @@ class ServiceRestoreTests(unittest.TestCase):
     def test_legacy_settings_and_new_flags(self):
         data=advanced.pack(advanced.defaults())
         self.assertEqual(len(data),128)
-        self.assertEqual(data[84:86],b'\0\0')
+        self.assertEqual(data[84:87],b'\0\0\0')
         for mode in range(4):
             settings=advanced.defaults()
-            settings.update(service_restore_mode=mode,service_restore_burst=1)
+            settings.update(service_restore_mode=mode,service_restore_burst=1,service_restore_wake=1)
             self.assertEqual(advanced.unpack(advanced.pack(settings)),settings)
-        for key,value in [('service_restore_mode',4),('service_restore_burst',2)]:
+        for key,value in [('service_restore_mode',4),('service_restore_burst',2),('service_restore_wake',2)]:
             settings=advanced.defaults();settings[key]=value
             with self.assertRaises(ValueError):advanced.pack(settings)
         self.assertIn('service_restore_burst',advanced.FLAGS)
+        self.assertIn('service_restore_wake',advanced.FLAGS)
 
     def test_bounded_capture_contract(self):
         for argument in range(3):self.assertEqual(system_contract.command(15,argument,123)[1],15)

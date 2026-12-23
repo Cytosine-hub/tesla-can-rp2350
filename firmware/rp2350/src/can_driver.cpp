@@ -43,7 +43,8 @@ static Mode modes[3] = {Mode::Silent, Mode::Silent, Mode::Silent};
 static uint32_t bitrates[3] = {500000, 500000, 500000};
 static console::CanSettings bootCan;
 static bool portEnabled[3]{true, true, true};
-static volatile uint32_t drops[3]{}, lastRx[3]{}, lastId[3]{};
+static volatile uint32_t drops[3]{}, lastRx[3]{}, lastId[3]{},lastServiceRx[3]{};
+static volatile bool serviceRxSeen[3]{};
 static volatile uint32_t epochs[3]{};
 static std::atomic<uint32_t> publishedEpoch[3]{};
 static uint32_t previousErrors[3]{}, testCounters[3]{}, lastTest[3]{};
@@ -76,6 +77,7 @@ static void callback(can2040* bus, uint32_t event, can2040_msg* raw) {
   frame.epoch = epochs[index];frame.timestampUs=time_us_64();
   std::memcpy(frame.data, raw->data, 8);
   if (!validFrame(frame)) { ++drops[index]; return; }
+  if(frame.id==0x331&&frame.dlc==6&&!frame.flags){lastServiceRx[index]=frame.timestampMs;serviceRxSeen[index]=true;}
   seen[index] = true; lastRx[index] = frame.timestampMs; lastId[index] = frame.id;
   if (!received[index].push(frame)) ++drops[index];
 }
@@ -97,7 +99,7 @@ static void restart(uint8_t b, Mode mode, uint32_t bitrate, bool initialized) {
     can2040_stop(&buses[b]);
   }
   outstanding[b]=false;
-  modes[b] = mode; bitrates[b] = bitrate; ++epochs[b]; seen[b] = false;
+  modes[b] = mode; bitrates[b] = bitrate; ++epochs[b]; seen[b] = false;serviceRxSeen[b]=false;
   sent[b] = false; previousErrors[b] = 0;
   if (mode != Mode::Disabled) {
     can2040_setup(&buses[b], b);
@@ -168,7 +170,7 @@ static ResultCode handle(const Request& request, uint32_t now) {
 void revokeBusiness(uint16_t mask,uint32_t throughToken){for(unsigned k=0;k<16;++k)if(mask&(1u<<k))revokedThrough[k].store(throughToken,std::memory_order_release);}
 void businessGeneration(uint32_t value){requestedGeneration.store(value,std::memory_order_release);}
 bool submitBusiness(const CanFrame& f,uint32_t token,uint32_t generation,uint8_t kind,uint32_t deadline){
-  return kind<16&&businessFrameAllowed(f)&&businessRequests.push({f,token,generation,deadline,kind});
+  return kind<16&&businessFrameAllowed(f)&&((kind!=13&&kind!=14)||f.id==0x331)&&businessRequests.push({f,token,generation,deadline,kind});
 }
 bool popBusinessReply(BusinessReply& out){return businessReplies.pop(out);}
 static void serviceBusiness(uint32_t now){
@@ -195,7 +197,11 @@ static void serviceBusiness(uint32_t now){
     const uint8_t b=f.bus;
     const bool outputMode=modes[b]==Mode::Vehicle||(modes[b]==Mode::Bench&&benchEnabled());
     const bool allowed=!revoked(intent.kind,intent.token)&&businessFrameAllowed(f)&&intent.generation==activeGeneration&&!silentPolicy&&!administrativeHold.load(std::memory_order_relaxed)&&outputMode&&f.epoch==epochs[b]&&int32_t(intent.deadline-now)>=0;
-    if(!allowed){finishPending(intent,false);continue;}
+    // A fresh stock 0x331 supersedes optional replay before it reaches the
+    // controller. Normal response (kind 11) has its own higher-priority slot.
+    const auto superseded=[&](){return (intent.kind==13||intent.kind==14)&&serviceRxSeen[b]&&
+      (intent.kind==14?int32_t(lastServiceRx[b]-f.timestampMs)>=0:int32_t(lastServiceRx[b]-f.timestampMs)>0);};
+    if(!allowed||superseded()){finishPending(intent,false);continue;}
     if(outstanding[b])continue;
     can2040_msg message{};message.id=f.id;message.dlc=f.dlc;std::memcpy(message.data,f.data,8);
     // Re-read time after queue processing and any bus restarts.
@@ -203,6 +209,7 @@ static void serviceBusiness(uint32_t now){
       finishPending(intent,false);continue;
     }
     const uint32_t irq=save_and_disable_interrupts();
+    if(superseded()){restore_interrupts(irq);finishPending(intent,false);continue;}
     if(can2040_transmit(&buses[b],&message)!=0){restore_interrupts(irq);continue;}
     outstandingKind[b]=intent.kind;outstandingToken[b]=intent.token;outstanding[b]=true;outstandingDeadline[b]=intent.kind==0?intent.deadline:now+80u;restore_interrupts(irq);
     if(f.id==0x331)++serviceQueued;

@@ -5,8 +5,10 @@
 #include "feature_snapshot.hpp"
 #include "feature_preview.hpp"
 #include "settings_policy.hpp"
+#include "service_wake.hpp"
 #include "continuous_ap_preview.hpp"
 #include "lighting_preview.hpp"
+#include "lighting_strobe.hpp"
 #include "r79_preview.hpp"
 #include "preheat_preview.hpp"
 #include "shift_preview.hpp"
@@ -26,9 +28,15 @@ class BusinessRuntime {
  public:
   static constexpr bool kPhysicalSink=true;
   void bindExecution(DeferredSink::Submit submit,DeferredSink::Barrier barrier,void* owner,DeferredSink::Revoke revoke=nullptr){sink_.bind(submit,barrier,owner,revoke);}
-  void execution(bool enabled,uint32_t now){sink_.enable(enabled);invalidate(now);}
+  void execution(bool enabled,uint32_t now){sink_.enable(enabled);wake_.pause();invalidate(now);}
   bool execution()const{return sink_.enabled();}
   bool serviceEnabled()const{return selected(Feature::ServiceSettings);}
+  bool wakeCacheReady(uint32_t now)const{return sink_.enabled()&&wake_.persistReady(now)&&!sink_.busy(11)&&!sink_.busy(13)&&!sink_.busy(14);}
+  const ServiceRestoreCache& wakeCache()const{return wake_.cache();}
+  void loadWakeCache(const ServiceRestoreCache& cache){wake_.load(cache);}
+  void clearWakeCache(){wake_.clear();}
+  void wakeCachePersistenceAttempted(uint32_t now){wake_.persistenceAttempted(now);}
+  void wakeCachePersistenceResult(bool ok){wake_.persistenceResult(ok);}
   uint32_t serviceChanges()const{return serviceChanges_;}
   uint32_t serviceMatched()const{return settings_.serviceMatched();}
   uint32_t serviceProposed()const{return settings_.serviceProposed();}
@@ -79,6 +87,8 @@ class BusinessRuntime {
       input_.configure(next.configuration(),advanced_.settings)&&auxiliary_.configure(next.configuration(),advanced_.settings);
     if(!ok){state_.settings.disarm();clearContext();return false;}
     if(monitorService_&&serviceEnabled()!=bool(next[F::PreviewMask]&featureBit(Feature::ServiceSettings)))++serviceChanges_;
+    strobe_.configure(lp.config,next[F::LightingStrobe],next[F::LightingStrobeGesture],next[F::LightingStrobeDuration]);
+    wake_.configure(sp.config,advanced_.settings[A::ServiceRestoreWake],sp.serviceMode);
     state_.settings=next;if(!restoring)restoreEligible_=false;serviceLog_.release();clearContext();advance();return true;
   }
   bool configureAdvanced(const AdvancedSettings& next,uint32_t now){if(!advancedSettingsValid(next))return false;const auto old=advanced_.settings;advanced_.settings=next;if(configure(state_.settings,now))return true;advanced_.settings=old;return false;}
@@ -86,14 +96,14 @@ class BusinessRuntime {
     if(!restoreEligible_||business[BusinessField::PreviewMask]||advanced.armed()||state_.generation!=expected||state_.settings[BusinessField::Vehicle]||state_.settings[BusinessField::PreviewMask]||!businessSettingsValid(business)||!advancedSettingsValid(advanced))return false;
     auto b=business;auto a=advanced;b.disarm();a.disarm();advanced_.settings=a;const bool ok=configure(b,now,true);if(ok)restoreEligible_=false;return ok;
   }
-  AdvancedState advancedSnapshot(uint32_t now)const{auto s=advanced_;s.generation=state_.generation;s.at=now;s.blinkerBusy=blinker_.busy();s.inputActive=input_.snapshot(now).active;s.windowPending=auxiliary_.windowPending();s.hPhase=torque_.hState().base.phase;s.hRaw=torque_.hState().base.outputRaw;return s;}
+  AdvancedState advancedSnapshot(uint32_t now)const{auto s=advanced_;s.generation=state_.generation;s.at=now;s.blinkerBusy=blinker_.busy();s.inputActive=input_.snapshot(now).active;s.windowPending=auxiliary_.windowPending();s.hPhase=torque_.hState().base.phase;s.hRaw=torque_.hState().base.outputRaw;s.wakeCache=wake_.cacheState();s.wakeWindow=wake_.windowOpen(now);s.wakeAttempts=wake_.attempts();s.wakeWriteFailed=wake_.writeFailed();s.strobeState=strobe_.state(now);s.strobeReason=strobe_.reason();s.strobeAccepted=strobe_.accepted();return s;}
   void setProposalObserver(void(*observer)(void*,const CanFrame&,uint32_t,uint8_t),void* owner){proposalObserver_=observer;proposalOwner_=owner;}
   void setCaptureAction(bool(*action)(void*,uint8_t,uint32_t),void* owner){captureAction_=action;captureOwner_=owner;}
   void clearStatistics(){sink_.clearStatistics();state_.observed=state_.decisions=0;for(auto& count:state_.counts)count=0;for(auto& count:advanced_.counts)count=0;}
   void setSeed(uint32_t seed){seed_=seed?seed:0x52345634u;}
   void invalidate(uint32_t now){
     serviceLog_.release();
-    auto_.invalidate();frame_.invalidate();settings_.invalidate();r79_.invalidate();lighting_.invalidate();
+    auto_.invalidate();frame_.invalidate();settings_.invalidate();r79_.invalidate();lighting_.invalidate();strobe_.invalidate();
     preheat_.invalidate(now);torque_.invalidate(now);shift_.invalidate();tlssc_.invalidate();continuous_.invalidate();blinker_.invalidate();input_.invalidate();auxiliary_.invalidate();clearContext();advance();
   }
   void observe(const CanFrame& f,uint32_t now){
@@ -133,20 +143,38 @@ class BusinessRuntime {
     // still reach its own policy; only the same immediate MUX1 was composed.
     const bool sameMux1=r.valid&&!r.quiet&&f.id==0x3fd&&f.bus==r.frame.bus&&f.dlc==8&&(f.data[0]&7)==1;
     if(!sameMux1){const auto d=compose(f,ctx);if(d.valid())emit(10,d.changed,d.frame,now,[](bool,uint32_t){});}
-    const auto s=settings_.evaluate(f,ctx);if(s.valid())emit(11,s.changed,s.frame,now,[](bool,uint32_t){});
+    const bool wakeStock=sink_.enabled()&&wake_.observe(f,now,advanced_.settings[AdvancedField::ServiceRestoreMode]);
+    const auto s=settings_.evaluate(f,ctx);
+    if(s.valid()){
+      const auto stockSequence=wakeStock?wake_.stockSequence():0;
+      if(!sink_.busy(11))emit(11,s.changed,s.frame,now,[this,stockSequence](bool ok,uint32_t){wake_.echoResult(stockSequence,ok);});
+    }
     const auto t=tlssc_.evaluate(f,ctx);if(t.valid){emit(3,t.features,t.frame,now,[this,t](bool ok,uint32_t at){tlssc_.reportVirtualResult(t,ok,at);});}
     if(selected(Feature::ContinuousAp))continuous_.observe(f);
-    if(selected(Feature::Lighting))lighting_.observe(f,lightingContext(now));
+    if(selected(Feature::Lighting)){
+      if(strobe_.enabled()){strobe_.observe(f,strobeContext(now));syncStrobeRevocation(now);}
+      lighting_.observe(f,lightingContext(now));
+    }
     if(selected(Feature::Preheat))preheat_.observe(f);
     if(selected(Feature::SmartShift))shift_.observe(f);
     if(selected(Feature::NagTorque)){const auto q=torque_.evaluate(f,now);syncTorqueRevocation(now);if(q.valid){emit(4,featureBit(Feature::NagTorque),q.frame,now,[this,q](bool ok,uint32_t at){torque_.reportVirtualResult(q,ok,at);});}}
   }
   void service(uint32_t now){
     if(serviceLog_.allocated())serviceLog_.expire(now);
+    if(strobe_.active()){strobe_.check(strobeContext(now));syncStrobeRevocation(now);}
     if(!state_.settings[BusinessField::PreviewMask]&&!advancedActive())return;
-    if(sink_.enabled()&&selected(Feature::ServiceSettings)&&advanced_.settings[AdvancedField::ServiceRestoreBurst]&&settings_.serviceDue(now)){
-      const auto s=settings_.service(context(now));
-      if(s.valid())emit(11,s.changed,s.frame,now,[](bool,uint32_t){},settings_.serviceDeadline(now));
+    if(wake_.enabled()&&currentGear(now)!=1&&currentGear(now)!=0xff)wake_.closeWindow();
+    if(sink_.enabled()&&selected(Feature::ServiceSettings)&&!sink_.busy(11)){
+      if(advanced_.settings[AdvancedField::ServiceRestoreBurst]&&!sink_.busy(13)&&!sink_.busy(14)&&settings_.serviceDue(now)){
+        const auto s=settings_.service(context(now));
+        if(s.valid()){const auto limit=settings_.serviceDeadline(now);const auto deadline=uint32_t(limit-now)>20?now+20:limit;
+          emit(13,s.changed,s.frame,now,[](bool,uint32_t){},deadline);}
+      }
+      if(wake_.enabled()&&!sink_.busy(13)&&!sink_.busy(14)&&
+         !(advanced_.settings[AdvancedField::ServiceRestoreBurst]&&settings_.serviceFresh(now))){
+        const auto s=wake_.service(context(now),advanced_.settings[AdvancedField::ServiceRestoreMode]);
+        if(s.valid())emit(14,s.changed,s.frame,now,[](bool,uint32_t){},wake_.deadline(now));
+      }
     }
     if(selected(Feature::AutoBlinker)){const auto a=auto_.service(now);if(a.direction){lastDirection_=a.direction;lastAutoAt_=now;lastAutoToken_=a.token;
         CanFrame f;f.timestampMs=now;f.data[0]=a.direction;record(featureBit(Feature::AutoBlinker),f,now);(void)blinker_.request(a.direction,1,a.token,now);}}
@@ -160,7 +188,12 @@ class BusinessRuntime {
     auto scroll=input_.service(now,inputOwned&&!blinker_.busy());if(scroll.valid){++advanced_.counts[1];emit(7,featureBit(Feature::NagTsl9),scroll.frame,now,[this,scroll](bool ok,uint32_t at){input_.reportResult(scroll,ok,at,random());});}
     scroll=input_.cleanup(now);if(scroll.valid){++advanced_.counts[9];emit(7,featureBit(Feature::NagTsl9),scroll.frame,now,[this,scroll](bool ok,uint32_t at){input_.reportResult(scroll,ok,at,0);});}
     const auto auxiliary=auxiliary_.service(now);if(auxiliary.valid){++advanced_.counts[4];emit(2,featureBit(Feature::ServiceSettings),auxiliary.frame,now,[this,auxiliary](bool ok,uint32_t at){auxiliary_.reportResult(auxiliary,ok,at);});}
-    if(selected(Feature::Lighting)){const auto p=lighting_.service(lightingContext(now),true);if(p.valid){emit(8,featureBit(Feature::Lighting),p.frame,now,[this,p](bool ok,uint32_t at){lighting_.reportVirtualResult(p,ok,at);});}}
+    if(selected(Feature::Lighting)){
+      if(strobe_.enabled()){
+        const auto flash=strobe_.service(strobeContext(now));syncStrobeRevocation(now);
+        if(flash.valid)emit(12,featureBit(Feature::Lighting),flash.frame,now,[this,flash](bool ok,uint32_t at){strobe_.reportResult(flash,ok,at);},flash.deadline);
+      }
+      const auto p=lighting_.service(lightingContext(now),true);if(p.valid){emit(8,featureBit(Feature::Lighting),p.frame,now,[this,p](bool ok,uint32_t at){lighting_.reportVirtualResult(p,ok,at);});}}
     if(selected(Feature::Preheat)){const auto p=preheat_.service(now,true);if(p.valid){emit(9,featureBit(Feature::Preheat),p.frame,now,[this,p](bool ok,uint32_t at){preheat_.reportVirtualResult(p,ok,at);});}}
   }
   bool pedal(uint8_t target,uint32_t now){return settings_.requestPedal(target,context(now));}
@@ -171,6 +204,8 @@ class BusinessRuntime {
   }
   bool action(uint8_t action,uint32_t now){
     using F=BusinessField;
+    if(action==24){strobe_.cancel();syncStrobeRevocation(now);return true;}
+    if(action==23)return strobe_.start(strobeContext(now));
     if(action==22){sink_.enable(false);auto b=state_.settings;b.disarm();auto a=advanced_.settings;a.disarm();advanced_.settings=a;return configure(b,now);}
     if(!featureVehicleSelectionValid(state_.settings.configuration()))return false;
     if(action>=3&&action<=7)return captureAction_&&captureAction_(captureOwner_,action,now);
@@ -247,6 +282,11 @@ class BusinessRuntime {
   LightingPreviewContext lightingContext(uint32_t now){LightingPreviewContext c;c.vehicle=context(now);c.gearValid=gearValid_;c.gear=gear_;c.gearAt=gearAt_;
     c.speedValid=speedValid_;c.speedKphX100=nagPartySpeedKphX100Pure(speed_);c.speedAt=speedAt_;
     c.blinkerBusy=auto_.plannerStatus().armed||continuous_.status().state!=ContApState::Idle;return c;}
+  LightingPreviewContext strobeContext(uint32_t now){
+    auto c=lightingContext(now);const auto input=input_.snapshot(now);
+    c.blinkerBusy=c.blinkerBusy||blinker_.busy()||
+      continuous_.status().releaseOwed||shift_.engineState().state==gearshift::ExecutionState::WaitConfirm||
+      input.active||input.retryPending||input.cleanupPending||auxiliary_.windowPending();return c;}
   FramePolicyDecision compose(const CanFrame& f,const FramePolicyContext& c){
     auto out=frame_.evaluate(f,c);
     if(snoozePending_&&uint32_t(c.now-snoozeAt_)>500)snoozePending_=false;
@@ -277,7 +317,8 @@ class BusinessRuntime {
   }
   void syncTorqueRevocation(uint32_t now){const auto value=torque_.revocation();if(value!=torqueRevocation_){torqueRevocation_=value;sink_.revoke(1u<<4,now);}}
   void syncR79Revocation(uint32_t now){const auto value=r79_.revocation();if(value!=r79Revocation_){r79Revocation_=value;sink_.revoke((1u<<0)|(1u<<10),now);}}
-  uint32_t r79Revocation_=0,torqueRevocation_=0;
+  void syncStrobeRevocation(uint32_t now){const auto value=strobe_.revocation();if(value!=strobeRevocation_){strobeRevocation_=value;sink_.revoke(1u<<12,now);}}
+  uint32_t r79Revocation_=0,torqueRevocation_=0,strobeRevocation_=0;
   void advance(){++state_.generation;if(!state_.generation)++state_.generation;sink_.generation(state_.generation);}
   void clearContext(){telemetry_.reset();doorPressed_=false;snoozePending_=false;apValid_=gearValid_=speedValid_=requestSeen_=false;ap_=0xff;gear_=0;speed_=0;apAt_=gearAt_=speedAt_=requestAt_=0;
     for(auto& e:epochs_)e=0;
@@ -290,8 +331,8 @@ class BusinessRuntime {
   uint32_t serviceChanges_=0;bool monitorService_=false;
   bool restoreEligible_=true;
   AdvancedState advanced_{};BlinkerPreview blinker_{};InputPreview input_{};AuxiliaryPreview auxiliary_{};
-  BusinessState state_{};AutoBlinkerPreview auto_{};FramePolicyComposer frame_{};SettingsPolicyComposer settings_{};
-  R79Preview r79_{};LightingPreview lighting_{};PreheatPreview preheat_{};TorquePreview torque_{};ShiftPreview shift_{};TlsscPreview tlssc_{};ContinuousApPreview continuous_{};
+  BusinessState state_{};AutoBlinkerPreview auto_{};FramePolicyComposer frame_{};SettingsPolicyComposer settings_{};ServiceWakeReplay wake_{};
+  R79Preview r79_{};LightingPreview lighting_{};LightingStrobe strobe_{};PreheatPreview preheat_{};TorquePreview torque_{};ShiftPreview shift_{};TlsscPreview tlssc_{};ContinuousApPreview continuous_{};
   uint32_t seed_=0x52345634u,epochs_[3]{},apAt_=0,gearAt_=0,speedAt_=0,requestAt_=0,lastAutoAt_=0,lastAutoToken_=0;
   uint32_t snoozeAt_=0;bool snoozePending_=false,generationDecisions_[uint8_t(Feature::Count)]{};
   bool apValid_=false,gearValid_=false,speedValid_=false,requestSeen_=false;uint8_t ap_=0xff,gear_=0,lastDirection_=0;uint16_t speed_=0;

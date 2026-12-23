@@ -175,5 +175,18 @@ int main(){
   assert(driver::outstandingKind[0]==7&&!driver::isPending(7)&&driver::isPending(15));
   complete(0);driver::businessGeneration(2);driver::serviceBusiness(at);
   assert(!driver::pendingMask&&!driver::outstanding[0]);
+  // Optional wake replay has a separate, lower-priority slot and a newer
+  // real 0x331 preempts queued replay without discarding the normal response.
+  auto restore=businessFrame();restore.id=0x331;restore.dlc=6;restore.bus=1;
+  restore.epoch=driver::epochs[1];restore.timestampMs=at;
+  const auto beforeReplay=transmits;
+  assert(driver::submitBusiness(restore,701,2,14,at+20));
+  assert(driver::submitBusiness(restore,702,2,11,at+80));
+  driver::serviceBusiness(at);assert(driver::outstandingKind[1]==11&&transmits==beforeReplay+1);
+  assert(driver::isPending(14));complete(1);++at;
+  can2040_msg stock{};stock.id=0x331;stock.dlc=6;driver::callback(&driver::buses[1],CAN2040_NOTIFY_RX,&stock);
+  driver::serviceBusiness(at);assert(!driver::isPending(14)&&transmits==beforeReplay+1);
+  assert(driver::submitBusiness(restore,703,2,13,at+20));
+  driver::serviceBusiness(at);assert(!driver::isPending(13)&&transmits==beforeReplay+1);
   std::puts("Global silent/real output, all module slots/buses, GPIO order, queue flush and stale-frame gates passed (fake hardware)");
 }

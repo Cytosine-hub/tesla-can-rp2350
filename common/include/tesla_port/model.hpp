@@ -33,7 +33,7 @@ inline bool readCommand(const Packet& p, Command& c) {
     return c.bus == 0 && unpackFeaturePreviewSettings(c.argument, settings);
   }
   if(c.operation==Operation::GetTelemetry)return c.bus==0&&c.argument<=1;
-  if(c.operation==Operation::ApplyAction)return c.bus==0&&c.argument>=1&&c.argument<=22;
+  if(c.operation==Operation::ApplyAction)return c.bus==0&&c.argument>=1&&c.argument<=24;
   if (c.operation == Operation::SetCapture) return c.bus == 0 && c.argument <= 1;
   if (c.operation == Operation::SetProfile) return c.bus == 0 && c.argument <= uint8_t(Profile::Automatic);
   if (c.bus >= kBusCount) return false;

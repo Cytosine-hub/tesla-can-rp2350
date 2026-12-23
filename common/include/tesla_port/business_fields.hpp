@@ -3,9 +3,9 @@
 #include <cstdint>
 #include <cstddef>
 namespace tesla_port {
-enum class BusinessField : uint8_t { Vehicle, Turn, BusA, BusB, BusExtra, PreviewMask, BlinkerDelay, BlinkerStabilize, AlcBus, AlcOffHighway, UlcOffHighway, BlindSpot, ConfirmFree, ConfirmTiming, Tsl9Sequence, Tsl9Window, LegacyTsl9Route, Country, MapRegion, VisionBus, ApRegen, FsdValue, FsdSuspendAp, TlsscBlockNoa, TlsscHighway, R79Bit18, R79Preserve47, R79Quiet, R79Delay, R79ApGate, R79ApMode, R79ApDelay, R79AllowManual, ContinuousMethod, LightingBeam, LightingBrake, PreheatTarget, TorqueMode, TorqueBurst, TorquePause, TorqueHo, TorquePauseZero, TorqueIgnoreAp, TorqueHStop, ShiftBelt, ShiftSteering, ShiftFallback, ShiftParkFallback, ShiftSpeed, ShiftHardSpeed, ShiftSpeedBus, ShiftCooldown, ShiftParkAngle, ShiftDrAngle, ShiftObstacleAngle, ShiftObstacleCm, ShiftProtocol, Count };
+enum class BusinessField : uint8_t { Vehicle, Turn, BusA, BusB, BusExtra, PreviewMask, BlinkerDelay, BlinkerStabilize, AlcBus, AlcOffHighway, UlcOffHighway, BlindSpot, ConfirmFree, ConfirmTiming, Tsl9Sequence, Tsl9Window, LegacyTsl9Route, Country, MapRegion, VisionBus, ApRegen, FsdValue, FsdSuspendAp, TlsscBlockNoa, TlsscHighway, R79Bit18, R79Preserve47, R79Quiet, R79Delay, R79ApGate, R79ApMode, R79ApDelay, R79AllowManual, ContinuousMethod, LightingBeam, LightingBrake, PreheatTarget, TorqueMode, TorqueBurst, TorquePause, TorqueHo, TorquePauseZero, TorqueIgnoreAp, TorqueHStop, ShiftBelt, ShiftSteering, ShiftFallback, ShiftParkFallback, ShiftSpeed, ShiftHardSpeed, ShiftSpeedBus, ShiftCooldown, ShiftParkAngle, ShiftDrAngle, ShiftObstacleAngle, ShiftObstacleCm, ShiftProtocol, LightingStrobe, LightingStrobeGesture, LightingStrobeDuration, Count };
 struct BusinessFieldDescriptor {const char* key;const char* label;uint32_t initial,minimum,maximum;uint8_t offset,width;};
-constexpr size_t kBusinessSettingsSize=96, kBusinessUsedBytes=71;
+constexpr size_t kBusinessSettingsSize=96, kBusinessUsedBytes=74;
 constexpr BusinessFieldDescriptor kBusinessFields[]={
   {"vehicle", "车型", 0u, 0u, 5u, 1, 1},
   {"turn", "转向灯输入（1拨杆/2无拨杆）", 0u, 0u, 2u, 2, 1},
@@ -64,6 +64,9 @@ constexpr BusinessFieldDescriptor kBusinessFields[]={
   {"shift_obstacle_angle", "换挡障碍确认角 °", 30u, 1u, 720u, 66, 2},
   {"shift_obstacle_cm", "换挡障碍阈值 cm", 60u, 1u, 499u, 68, 2},
   {"shift_protocol", "换挡协议（0自动/1 V12/2 V13V14）", 0u, 0u, 2u, 70, 1},
+  {"lighting_strobe", "远光爆闪", 0u, 0u, 1u, 71, 1},
+  {"lighting_strobe_gesture", "三次远光操作手势", 0u, 0u, 1u, 72, 1},
+  {"lighting_strobe_duration", "远光爆闪时长", 0u, 0u, 2u, 73, 1},
 };
 static_assert(sizeof(kBusinessFields)/sizeof(kBusinessFields[0])==size_t(BusinessField::Count));
 }

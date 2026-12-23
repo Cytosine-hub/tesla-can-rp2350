@@ -45,13 +45,13 @@ constexpr int ESP_PARTITION_SUBTYPE_APP_OTA_0=16,ESP_PARTITION_SUBTYPE_APP_OTA_1
 struct Partition{uint32_t subtype;} current{16},other{17};
 static const auto *c3Target=&other;
 static auto esp_ota_get_running_partition(){return &current;}
-static uint8_t updateArmed=0;
+static uint8_t updateArmed=0,pairResumeState=0;
 static uint32_t updateArmEpoch=1797139500,updateArmAt=UINT32_MAX-999,sequence;
 static uint32_t millis(){return 1000;}
 static UpdateHeader uploadHeader;
 static constexpr uint32_t port_c3_build_epoch=1797139345;
 static constexpr char port_c3_version[]="0.2.0";
-static bool c3Trial=false,c3Previous=true,legacy=false,timeout=false;
+static bool c3Trial=false,c3Previous=true,legacy=false,timeout=false,matching=false;
 static unsigned queries=0;
 static struct {uint32_t bootId=99;} latest;
 static struct {bool acknowledged;ResultCode code;Packet data;} bridgeReply;
@@ -62,8 +62,8 @@ static bool exchangePacket(const Packet& p,PacketType type,uint32_t){
   bridgeReply.acknowledged=!timeout;
   bridgeReply.code=legacy&&r.op==6?ResultCode::Invalid:ResultCode::Ok;
   auto& d=bridgeReply.data.payload;d[0]=r.op==6?2:1;d[3]=7;
-  put32(d+24,0x10200000);put32(d+28,1797139300);
-  d[32]=1;d[33]=12;d[34]=3;
+  put32(d+4,latest.bootId);put32(d+24,0x10200000);put32(d+28,1797139300);
+  d[32]=matching?0:1;d[33]=matching?2:12;d[34]=matching?0:3;
   return !timeout;
 }
 """
@@ -78,6 +78,11 @@ int main(){
   current.subtype=16;legacy=true;puts(updateInfoJson().c_str());assert(queries==3);
   timeout=true;puts(updateInfoJson().c_str());assert(queries==4);
   updateArmEpoch=0;rememberUpdateTime();assert(!updateTime(2,17,1));
+  assert(!pairedFirmwareReady()&&queries==4); // cached mismatch, no repeated UART query
+  ++latest.bootId;assert(!pairedFirmwareReady()&&queries==5); // timeout after reboot
+  timeout=false;legacy=false;matching=true;assert(pairedFirmwareReady()&&queries==6);
+  assert(pairedFirmwareReady()&&queries==6); // matching cached for this boot
+
 }
 """
         with tempfile.TemporaryDirectory() as directory:
@@ -94,6 +99,57 @@ int main(){
         self.assertEqual(legacy['c3_updated_epoch'], 0)
         self.assertNotIn('rp_build_epoch', timeout)
         self.assertEqual(timeout['rp_capabilities'], 0)
+
+    def test_pair_resume_after_c3_restart_without_browser(self):
+        source = (ROOT / 'firmware/esp32-c3/src/ota_http.inc').read_text()
+        resume = source[source.index('static void servicePairResume(){'):source.index('static void updateAbort()')]
+        harness = r"""
+#include "tesla_port/model.hpp"
+#include "tesla_port/system_model.hpp"
+#include <cassert>
+using namespace tesla_port;
+static uint32_t now=1000,resumeStarted=0,resumeNext=0,resumeRequestedBoot=0,c3RestartAt=0,updateArmed=0;
+static uint8_t pairResumeState=1;
+static bool c3Trial=true,uploadStarted=false,online=true,pairedVersionMatches=true,held=true,failCommand=false;
+static struct {uint32_t rpBuild=456;} pairResume;
+static struct {uint32_t bootId=17;} latest;
+static struct {Packet data;ResultCode code=ResultCode::Ok;bool received=true;bool held(){return ::held;}} bridgeReply;
+static unsigned queries=0,reboots=0,clears=0;
+static uint32_t rpBuild=456;
+static uint32_t millis(){return now;}
+static bool linked(){return online;}
+static bool readRpUpdateInfo(){++queries;auto* d=bridgeReply.data.payload;put32(d+4,latest.bootId);put32(d+28,rpBuild);return true;}
+static bool clearPairResume(){++clears;return true;}
+static void cancelPairResume(bool failed){pairResumeState=failed?3:0;clearPairResume();}
+static bool transactSystem(const SystemCommand& c){
+ if(c.op==3){assert(c.boot==latest.bootId);++reboots;return !failCommand;}
+ assert(c.op==0);return true;
+}
+"""
+        cases = r"""
+int main(){
+ servicePairResume();assert(!queries&&!reboots); // Must wait for the C3 trial.
+ c3Trial=false;online=false;servicePairResume();assert(!queries&&!reboots);
+ now+=2000;online=true;servicePairResume();assert(queries==1&&reboots==1&&pairResumeState==1);
+ now+=2000;servicePairResume();assert(reboots==1); // no duplicate reboot on the same boot
+ latest.bootId++;held=false;now+=2000;servicePairResume();assert(pairResumeState==2&&clears==1);
+ servicePairResume();assert(reboots==1&&clears==1);
+ pairResumeState=1;resumeStarted=resumeNext=resumeRequestedBoot=0;held=true;rpBuild=999;
+ servicePairResume();assert(pairResumeState==3&&reboots==1&&clears==2); // mismatched RP stays held
+ pairResumeState=1;resumeStarted=resumeNext=resumeRequestedBoot=0;rpBuild=456;online=false;
+ servicePairResume();now+=91000;servicePairResume();assert(pairResumeState==3&&reboots==1&&clears==3);
+ pairResumeState=1;resumeStarted=resumeNext=resumeRequestedBoot=0;online=true;failCommand=true;
+ servicePairResume();assert(reboots==2&&pairResumeState==1);now+=2000;failCommand=false;
+ servicePairResume();assert(reboots==3&&pairResumeState==1);held=false;latest.bootId++;now+=2000;
+ servicePairResume();assert(pairResumeState==2&&clears==4);
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            cpp, exe = Path(directory) / 'resume.cpp', Path(directory) / 'resume'
+            cpp.write_text(harness + resume + cases)
+            subprocess.run(['c++', '-std=c++17', '-Icommon/include', '-isystem', 'third_party/p4can',
+                            str(cpp), '-o', str(exe)], cwd=ROOT, check=True)
+            subprocess.run([str(exe)], check=True)
 
     def test_embedded_assets_match_usb_contract(self):
         with tempfile.TemporaryDirectory() as directory:

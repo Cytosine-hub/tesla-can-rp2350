@@ -65,6 +65,9 @@ static ResultCode saveBusinessSettings() {
   settings.business = next;
   observer.setVehicle(next.configuration());
   settings.advanced = features.business().advancedConfiguration();
+  if(!settings.advanced[AdvancedField::ServiceRestoreWake]||
+     !(next[F::PreviewMask]&featureBit(Feature::ServiceSettings))||
+     !settings.serviceCache.matches(next.configuration()))settings.serviceCache={};
   settings.businessConfigured = true;
   return saveSettings();
 }
@@ -74,6 +77,7 @@ static ResultCode saveBusinessSettings() {
   if (settings.businessConfigured) {
     features.configure(settings.business, nowMs());
     features.business().configureAdvanced(settings.advanced, nowMs());
+    features.business().loadWakeCache(settings.serviceCache);
   }
   observer.setVehicle(settings.business.configuration());
   observer.setProfile(settings.profile);
@@ -97,14 +101,33 @@ static ResultCode saveCanReply(const driver::Reply& reply) {
     case driver::Control::Normal:
       if (reply.command.operation == Operation::SetMode)
         settings.can.modes[reply.command.bus] = Mode(reply.command.argument);
-      else if (reply.command.operation == Operation::SetBitrate)
+      else if (reply.command.operation == Operation::SetBitrate) {
+        if(settings.can.bitrates[reply.command.bus]!=reply.command.argument){
+          settings.serviceCache={};features.business().clearWakeCache();
+        }
         settings.can.bitrates[reply.command.bus] = reply.command.argument;
+      }
       else return reply.code;
       break;
     default:
       return reply.code;
   }
   return saveSettings();
+}
+// Save a new or stable changed template outside the receive dispatch,
+// after normal and optional replies have drained. Core1 continues CAN I/O.
+// The policy allows at most one automatic write attempt per five minutes.
+static void persistWakeCache(uint32_t now){
+  auto& business=features.business();
+  if(driver::held()||ota::active()||business.currentGear(now)!=1||
+     !business.wakeCacheReady(now))return;
+  const auto candidate=business.wakeCache();
+  if(candidate.same(settings.serviceCache)){business.wakeCachePersistenceResult(true);return;}
+  business.wakeCachePersistenceAttempted(now);
+  const auto previous=settings.serviceCache;settings.serviceCache=candidate;
+  const bool saved=console::save(settings);
+  if(!saved)settings.serviceCache=previous;
+  business.wakeCachePersistenceResult(saved);
 }
 static ResultCode applyAction(uint8_t action) {
   if (!features.business().action(action, nowMs())) return ResultCode::Invalid;
@@ -407,7 +430,7 @@ int main() {
     if(now-previousLoop>health.core0Gap)health.core0Gap=now-previousLoop;
     previousLoop=now;
     if(rebootAt&&int32_t(now-rebootAt)>=0)watchdog_reboot(0,0,0);
-    features.service(now);research.service(now);ota::service(now);
+    features.service(now);research.service(now);ota::service(now);persistWakeCache(now);
     if (uint32_t(now - lastStatus) >= 500) {
       lastStatus = now;
       sendStatus(0);

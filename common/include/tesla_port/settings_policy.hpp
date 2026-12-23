@@ -31,6 +31,7 @@ class SettingsPolicyComposer {
     return featureVehicleSelectionValid(c)&&validFrame(f)&&!f.flags&&f.epoch&&uint32_t(now-f.timestampMs)<=100&&
       f.id==0x331&&f.dlc==6&&featureLogicalBus(c,f.bus)==(c.vehicle==VEHICLE_MODEL_YL?2:1);
   }
+  bool serviceFresh(uint32_t now)const{return serviceSeen_&&uint32_t(now-serviceRaw_.timestampMs)<=2500;}
   bool serviceDue(uint32_t now)const{return serviceSeen_&&uint32_t(now-serviceTxAt_)>=100;}
   FramePolicyDecision service(const FramePolicyContext& c){
     FramePolicyDecision out;

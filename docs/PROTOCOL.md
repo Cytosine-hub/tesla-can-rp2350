@@ -184,7 +184,7 @@ C3 v0.3.5 已移除蓝牙按键事件来源。手动操作仍沿用类型 9 的�
 
 | 类型 | 内容 | 最大payload |
 |---|---|---:|
-| 9 BusinessAction | boot/configGeneration/C3Boot/BLESession/token/age/slot/gesture/action，闭集1..22 | 28 |
+| 9 BusinessAction | boot/configGeneration/C3Boot/BLESession/token/age/slot/gesture/action，闭集1..24 | 28 |
 | 10 AdvancedConfig | 固定高级配置128 bytes；C3原子恢复模式为Business96+Advanced128+expectedGeneration4 | 228 |
 | 11 AdvancedSnapshot | 高级配置、同一generation和模块状态/计数 | 192 |
 | 12/13 ResearchCommand/Data | op0状态/1开始/2停止/3清空/4标记/5记录页/6片段页；每页最多8项 | 244 |
@@ -193,7 +193,7 @@ C3 v0.3.5 已移除蓝牙按键事件来源。手动操作仍沿用类型 9 的�
 | 17/18 UpdateCommand/State | schema/op/boot/session/offset16-byte头+最多224数据；固定48-byte状态 | 240 |
 | 19 Telemetry | schema/page/count/total/generation头8 bytes + 每项int32值/u32年龄；两页 | 200 |
 
-Command op11查询AdvancedSnapshot，op12执行闭集动作1..22，op13查询Telemetry page0/1。普通网页/api/command仍只允许原1..6，新增能力使用专用端点。
+Command op11查询AdvancedSnapshot，op12执行闭集动作1..24，op13查询Telemetry page0/1。普通网页/api/command仍只允许原1..6，新增能力使用专用端点。
 
 UpdateCommand op6 只读查询版本，与 op0 一样要求 boot、session、offset 和数据长度均为零。成功时返回 48 字节 UpdateState schema 2，偏移 28..31 是构建 UTC 秒，32..34 分别是主版本、次版本和修订号，35..47 必须为零。op0..5 仍使用 schema 1，32..47 全零。旧 RP 明确拒绝 op6 时，C3 退回 op0 查询能力。
 
@@ -233,3 +233,11 @@ AdvancedSettings 仍为 128 字节、schema 1，AdvancedSnapshot 仍为 192 字�
 SystemCommand op15 控制一次临时记录，argument 0 释放、1 分配并开始、2 冻结。op16 按 argument 0..64 读取分页。均需当前 boot_id，沿用 CRC 和 sequence 回执，不写 Flash。HTTP POST /api/system/rp 的 op15 必须显式提供 argument，GET /api/system/service?index=0 用于分页。开始记录还须已配置车型，分配失败或已有记录返回 Busy。
 
 响应为 SystemState 子类 4，20 字节头，随后最多八条 16 字节记录。头部字节 2 为条数，3 为记录长度，4..7 boot_id，8..11 index，12..15 total（最多64），16 的 bit0 表示记录中、bit1 表示缓冲已分配，17..19 保留为0。记录的 0..3 为源时间、4..7 为总线 epoch、8..13 为六字节原始0x331、14 为物理总线、15 保留为0。下载前先冻结，分页期间核对 boot_id 与总条数。记录仅存在主控 RAM 中，浏览器离开页面时请求释放，丢失释放请求时由主控租期兜底。
+
+远光爆闪新增 Business 字段 `lighting_strobe` 和 `lighting_strobe_gesture`（偏移 71、72，均为 0/1，默认 0）；业务配置仍为 96 字节。动作 23 为启动一次，24 为停止，使用原有 CRC32、回执及会话门控。旧固件需先关闭两个新增选项再回退。
+
+唤醒免重启开关新增 AdvancedSettings 偏移 86 的 `service_restore_wake`（0/1，默认 0）。128 字节及原字段位置不变。原车 0x331 缓存仅在 RP2350 的 CRC 设置日志保存，使用高级配置区域的 Flash 专用保留字节 112..123，USB/UART 传输中的同一段保留为零。回退旧固件前关闭唤醒补发和前版新增灯光开关，确保新字段及 Flash 专用缓存清零。
+
+AdvancedSnapshot（192 字节）新增只读状态：182 为缓存状态（0 无、1 RAM、2 已持久化、v0.4.7 的 3 表示 RAM 与 Flash 存在差异、待更新），183 为唤醒窗口标志，184..185 为窗口补发尝试数（0..600），186 为缓存写入失败标志。v0.4.8 中 187 为爆闪状态（0 关闭、1 等待输入、2 就绪、3 等待释放、4 运行），188 为结束原因（0 无、1 完成、2 手动、3 模板过期、4 冲突、5 发送失败、6 原车输入、7 配置或总线变化），189..190 为本次发送受理数，191 保留为零。
+
+v0.4.6 新增 Business 字段 `lighting_strobe_duration`（偏移 73，0/1/2 分别对应 2.8/5/10 秒，默认 0），业务配置仍为 96 字节。回退旧固件前设为默认时长。

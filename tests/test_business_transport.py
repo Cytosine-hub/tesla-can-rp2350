@@ -27,7 +27,7 @@ class BusinessTests(unittest.TestCase):
         state=business.snapshot(p.payload);s=state['settings']
         self.assertEqual(state['counts'][21],2);self.assertEqual(state['actuators'],0)
         self.assertEqual(business.pack(s),p.payload[:96]);self.assertEqual(business.unpack(business.pack(business.defaults())),business.defaults())
-        for key,value in [('bus_b',0),('preview_mask',1<<18),('torque_mode',2),('continuous_method',0),('shift_hard_speed',1)]:
+        for key,value in [('bus_b',0),('preview_mask',1<<18),('torque_mode',2),('continuous_method',0),('shift_hard_speed',1),('lighting_strobe_duration',3)]:
             bad=copy.deepcopy(s);bad[key]=value
             if key=='continuous_method':bad['preview_mask']|=1<<8
             with self.assertRaises(ValueError):business.validate(bad)
@@ -83,8 +83,9 @@ class BusinessTests(unittest.TestCase):
             c.request('GET' if body is None else 'POST',path,body,headers);r=c.getresponse();result=r.status,json.loads(r.read());c.close();return result
         try:
             self.assertEqual(request()[1]['settings']['preview_mask'],0)
-            schema=request('/api/business/schema')[1];self.assertEqual(len(schema['fields']),57)
-            s=business.defaults();s.update(vehicle=4,turn=2,preview_mask=(1<<21)|(1<<20))
+            self.assertEqual(request()[1]['settings']['lighting_strobe_duration'],0)
+            schema=request('/api/business/schema')[1];self.assertEqual(len(schema['fields']),60)
+            s=business.defaults();s.update(vehicle=4,turn=2,preview_mask=(1<<21)|(1<<20),lighting_strobe_duration=2)
             self.assertEqual(request(body=json.dumps(s))[0],200);self.assertEqual(request()[1]['settings'],s)
             body='settings='+business.pack(business.defaults()).hex()
             self.assertEqual(request(body=body,ctype='application/x-www-form-urlencoded')[0],200)

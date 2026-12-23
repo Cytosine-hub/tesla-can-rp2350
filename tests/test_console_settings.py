@@ -119,6 +119,21 @@ int main() {
   assert(restored.advanced[AdvancedField::ManualBlinker] == 1);
   assert(restored.advanced[AdvancedField::ServiceRestoreMode]==2 && restored.advanced[AdvancedField::ServiceRestoreBurst]==1);
 
+  // The raw six-byte cache lives in the CRC-protected flash-only area.
+  s.advanced[AdvancedField::ServiceRestoreWake]=1;
+  auto config=s.business.configuration();s.serviceCache.valid=true;s.serviceCache.vehicle=config.vehicle;s.serviceCache.turn=config.turnSignal;
+  std::memcpy(s.serviceCache.buses,config.buses,3);
+  for(unsigned n=0;n<6;++n)s.serviceCache.data[n]=uint8_t(0x24+n);
+  assert(console::save(s));const auto cachePrograms=programs;
+  assert(console::save(s)&&programs==cachePrograms);
+  restored=reboot();assert(restored.serviceCache.same(s.serviceCache));
+  auto refreshed=s;refreshed.serviceCache.data[1]^=0x20;
+  assert(console::save(refreshed));assert(reboot().serviceCache.same(refreshed.serviceCache));
+  assert(console::save(s)); // restore baseline for the identity/disable cases below
+  auto badRoute=s;badRoute.serviceCache.buses[1]=2;assert(console::save(badRoute));
+  assert(!reboot().serviceCache.valid);assert(console::save(s));
+  auto disabled=s;disabled.advanced[AdvancedField::ServiceRestoreWake]=0;assert(console::save(disabled));
+  assert(!reboot().serviceCache.valid);s=disabled;s.serviceCache={};
   // Older records migrate the decoder only, preserving driving settings.
   console::Page legacyPage;
   assert(console::encode(s,legacyPage));
